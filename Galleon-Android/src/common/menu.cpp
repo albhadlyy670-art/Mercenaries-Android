@@ -102,9 +102,8 @@ constexpr uint32_t kScreenFilters[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
 const char* const kScreenFilterNames[] = {"OFF",  "CRT LIGHT", "CRT STRONG",   "SHARPEN", "VIBRANT",
                                           "NOIR", "SEPIA",     "NIGHT VISION", "VHS"};
 // game::Options::debug_render_mode values
-constexpr uint32_t kDebugRenders[] = {0, 1, 2, 3, 4, 5};
-const char* const kDebugRenderNames[] = {"OFF", "NO SPECULAR", "NO TEXGEN STAGES", "STAGE 0 ONLY", "NO LIGHTING",
-                                         "WRITE REPORT"};
+constexpr uint32_t kDebugRenders[] = {0, 1, 2, 3, 4};
+const char* const kDebugRenderNames[] = {"OFF", "NO SPECULAR", "NO TEXGEN STAGES", "STAGE 0 ONLY", "NO LIGHTING"};
 constexpr uint32_t kAudioOutputs[] = {audio::kOutputAuto, audio::kOutputMono, audio::kOutputStereo,
                                       audio::kOutputSurround};
 const char* const kAudioOutputNames[] = {"AUTOMATIC", "MONO", "2.0 STEREO", "5.1 SURROUND"};
