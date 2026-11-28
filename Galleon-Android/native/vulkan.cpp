@@ -2856,8 +2856,9 @@ int g_report_draws = 0;
 void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const DrawTextures& stages,
                 const PixelKey& pk) {
     char b[384];
-    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d", sh.fk.light,
-                          s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format, a.pretransformed ? 1 : 0);
+    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x", sh.fk.light,
+                          s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format, a.pretransformed ? 1 : 0,
+                          s.rs[kRsTextureFactor]);
     if (pk.programmable) {
         std::snprintf(b + n, sizeof(b) - n, " | pixel shader\n");
     } else {
@@ -2894,6 +2895,7 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
             auto& t = debug_state_.tss[size_t(i)];
             bool kill = dbg == 3 && i > 0;                                        // STAGE 0 ONLY
             if (dbg == 2 && (t[kTssTexCoordIndex] >> 16 & 7)) kill = true;        // NO TEXGEN STAGES
+            if (dbg == 6 && i > 0 && t[kTssColorArg1] == 0) kill = true;          // NO SPECULAR OVERLAY (tfactor)
             if (kill) {
                 t[kTssColorOp] = 1;  // D3DTOP_DISABLE: the fixed-function cascade ends at the first disabled stage
                 t[kTssAlphaOp] = 1;
