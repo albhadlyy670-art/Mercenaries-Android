@@ -2846,32 +2846,19 @@ bool VulkanBackend::GlowComposite(const State& s, const DrawTextures& stages) co
 
 // ---- render report (RENDER DEBUG mode 5, temporary diagnostics for the white-blowout hunt)
 
-struct RenderReport {
-    std::map<std::string, uint32_t> lines;  // unique draw-state keys to their counts
-    uint32_t draws = 0, since_flush = 0;
-};
-RenderReport g_report;
+std::atomic<uint32_t> g_setpalette_hits{0};  // src/d3d/d3d8.cpp's SetPalette HLE bumps this
 
-extern std::atomic<uint32_t> g_setpalette_hits;  // src/d3d/d3d8.cpp: the SetPalette HLE's calls
+uint32_t g_report_draws = 0;
 
-void FlushReport() {
-    std::ofstream o("/storage/emulated/0/Galleon/render_report.txt", std::ios::trunc);
-    if (!o) return;
-    o << "render report: " << g_report.draws << " draws, SetPalette HLE hits " << g_setpalette_hits.load() << "\n\n";
-    for (const auto& [key, count] : g_report.lines) o << count << "x  " << key << "\n";
-}
-
-// one line per unique fixed-function draw state: lighting, the vertex colour's format, and per texture stage the
-// ops, coordinate generation, guest texture format, palette and size
+// one compact line per draw, streamed to a file in the game folder: lighting, the vertex colour's format, and per
+// texture stage the ops, coordinate generation, guest texture format, palette and size. Diag keys into it too.
 void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const DrawTextures& stages,
                 const PixelKey& pk) {
-    RenderReport& r = g_report;
-    r.draws++;
-    char b[512];
+    char b[384];
     int n = std::snprintf(b, sizeof(b), "lit=%x sp=%u regs=%04x e3=%u pre=%u", sh.fk.light,
                           s.rs[kRsSpecularEnable] ? 1u : 0u, a.regs, a.elements[3].format, a.pretransformed ? 1u : 0u);
     if (pk.programmable) {
-        std::snprintf(b + n, sizeof(b) - n, " | pixel shader");
+        std::snprintf(b + n, sizeof(b) - n, " | pixel shader\n");
     } else {
         for (int i = 0; i < 4 && n > 0; i++) {
             const uint32_t* f = pk.ff[i];
@@ -2880,11 +2867,17 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
                                i, f[0], f[1], f[2], f[4], (sh.fk.tex[i] >> 4) & 7, (sh.fk.tex[i] >> 8) & 7,
                                stages.guest_fmt[i], stages.pal[i], stages.tw[i], stages.th[i]);
         }
+        std::snprintf(b + n, sizeof(b) - n, "\n");
     }
-    r.lines[b]++;
-    if (++r.since_flush >= 300) {
-        r.since_flush = 0;
-        FlushReport();
+    static FILE* f_ = fopen("/storage/emulated/0/Galleon/render_report.txt", "w");
+    if (!f_) return;
+    if (!g_report_draws) fprintf(f_, "render report, SetPalette HLE hits %u\n", g_setpalette_hits.load());
+    g_report_draws++;
+    fputs(b, f_);
+    if (!(g_report_draws & 0xFF)) {  // keep the file flushed and the SetPalette count current
+        fflush(f_);
+        freopen("/storage/emulated/0/Galleon/render_report.txt", "a", f_);
+        fprintf(f_, "== %u draws, SetPalette HLE hits %u ==\n", g_report_draws, g_setpalette_hits.load());
     }
 }
 

@@ -777,7 +777,7 @@ HLE_STDCALL(D3DDevice_SetTexture, 2) {
 }
 
 // SetPalette(stage, palette): the colours a P8 texture of the stage looks up
-std::atomic<uint32_t> g_setpalette_hits{0};  // render report (native/vulkan.cpp): how often the HLE ran
+extern std::atomic<uint32_t> g_setpalette_hits;  // native/vulkan.cpp: the render report reads it
 HLE_STDCALL(D3DDevice_SetPalette, 2) {
     g_setpalette_hits++;
     XDK_REQUIRE("d3d", XDK_KEY(CDevice_Palettes));
