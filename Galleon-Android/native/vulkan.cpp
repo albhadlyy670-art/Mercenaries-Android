@@ -579,6 +579,10 @@ struct DrawTextures {
     float wide[4] = {};
     bool blur[4] = {};
     uint32_t gw[4] = {};  // a render target's guest width, 0 for any other texture
+    // RENDER REPORT (temporary diagnostics): the guest texture's own facts
+    uint8_t guest_fmt[4] = {};
+    uint8_t pal[4] = {};
+    uint16_t tw[4] = {}, th[4] = {};
 };
 
 struct DrawShaders {
@@ -1094,7 +1098,7 @@ private:
     VkPipeline FullScreenPipeline(const char* hlsl, const char* ps_entry, VkFormat color, VkFormat depth, bool over);
     VkPipeline EnsurePipeline(const PsoKey& k, VkShaderModule vs, VkShaderModule ps);
     VkSampler Sampler(const VkSamplerCreateInfo& ci);
-    VkSampler StageSampler(const State& s, int i, const DrawTextures& stages, bool clamp);
+    VkSampler StageSampler(const State& s, int i, const DrawTextures& stages, bool clamp, bool fixed);
 
     // targets
     Target* FindTarget(const Surface& s, bool depth);
@@ -1220,6 +1224,7 @@ private:
     uint32_t guest_w_ = 640, guest_h_ = 480;
     float scale_ = 1.0f;
     Assembled asm_;
+    State debug_state_;  // RENDER DEBUG: the forced copy Draw works on while debug_render_mode is set
     std::unordered_map<uint32_t, Late> late_;
     std::mutex late_lock_;
     std::atomic<uint64_t> presents_seen_{0};
@@ -2334,7 +2339,7 @@ VkBorderColor Border(uint32_t argb) {
     return sum >= 384 ? VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE : VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
 }
 
-VkSampler VulkanBackend::StageSampler(const State& s, int i, const DrawTextures& stages, bool clamp) {
+VkSampler VulkanBackend::StageSampler(const State& s, int i, const DrawTextures& stages, bool clamp, bool fixed) {
     VkSamplerCreateInfo sd{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     const auto& t = s.tss[size_t(i)];
     uint32_t mag = t[kTssMagFilter], min = t[kTssMinFilter], mip = t[kTssMipFilter];
@@ -2353,8 +2358,12 @@ VkSampler VulkanBackend::StageSampler(const State& s, int i, const DrawTextures&
         sd.maxAnisotropy = std::min(float(an), props_.limits.maxSamplerAnisotropy);
     }
     uint32_t u = t[kTssAddressU], v = t[kTssAddressV];
-    sd.addressModeU = Address(clamp && u == kTaddressWrap ? kTaddressClamp : u);
-    sd.addressModeV = Address(clamp && v == kTaddressWrap ? kTaddressClamp : v);
+    // fixed function texgen and texture transforms can push coordinates outside 0..1 even when every static
+    // uv the mesh carries is inside it; only rewrite wrap to clamp when the stage really uses the mesh's uv
+    // (Galleon's reflection-mapped trim reads coordinates the vertex data never holds)
+    bool gen = (t[kTssTexCoordIndex] >> 16 & 7) != 0 || (t[kTssTextureTransformFlags] & 7) != 0;
+    sd.addressModeU = Address(clamp && !(fixed && gen) && u == kTaddressWrap ? kTaddressClamp : u);
+    sd.addressModeV = Address(clamp && !(fixed && gen) && v == kTaddressWrap ? kTaddressClamp : v);
     sd.addressModeW = Address(t[kTssAddressW]);
     float limit = props_.limits.maxSamplerLodBias;
     sd.mipLodBias = std::clamp(Bits(t[kTssMipLodBias]), -limit, limit);
@@ -2711,6 +2720,7 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
     TexInfo& info = stages.info[stage];
     StagePalette palette;
     ReadStagePalette(s, stage, d, palette);
+    stages.pal[stage] = palette.va != 0;
     const uint64_t key = uint64_t(palette.va) << 32 | d.data;
     Tex& tx = textures_[key];
     bool same = SameTexture(tx, d);
@@ -2741,10 +2751,16 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures& 
     stages.wide[stage] = 0;
     stages.fmt[stage] = kBgra;
     stages.levels[stage] = 1;
+    stages.guest_fmt[stage] = 0;
+    stages.pal[stage] = 0;
+    stages.tw[stage] = stages.th[stage] = 0;
     TextureDesc d;
     if (!s.textures[size_t(stage)] || !Describe(s.textures[size_t(stage)], d)) return VK_NULL_HANDLE;
     const FormatInfo& fi = Format(d.format);
     info.kind = TextureKind(d);
+    stages.guest_fmt[stage] = uint8_t(d.format & 0xFF);
+    stages.tw[stage] = uint16_t(d.width);
+    stages.th[stage] = uint16_t(d.height);
     info.rect = d.linear;
     auto tit = targets_.find(TargetMapKey(d.data, fi.depth));
     if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed)
@@ -2828,8 +2844,70 @@ bool VulkanBackend::GlowComposite(const State& s, const DrawTextures& stages) co
     return false;
 }
 
-void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
-    if (DepthCopy(s)) return;
+// ---- render report (RENDER DEBUG mode 5, temporary diagnostics for the white-blowout hunt)
+
+struct RenderReport {
+    std::map<std::string, uint32_t> lines;  // unique draw-state keys to their counts
+    uint32_t draws = 0, since_flush = 0;
+};
+RenderReport g_report;
+
+extern std::atomic<uint32_t> g_setpalette_hits;  // src/d3d/d3d8.cpp: the SetPalette HLE's calls
+
+void FlushReport() {
+    std::ofstream o("/storage/emulated/0/Galleon/render_report.txt", std::ios::trunc);
+    if (!o) return;
+    o << "render report: " << g_report.draws << " draws, SetPalette HLE hits " << g_setpalette_hits.load() << "\n\n";
+    for (const auto& [key, count] : g_report.lines) o << count << "x  " << key << "\n";
+}
+
+// one line per unique fixed-function draw state: lighting, the vertex colour's format, and per texture stage the
+// ops, coordinate generation, guest texture format, palette and size
+void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const DrawTextures& stages,
+                const PixelKey& pk) {
+    RenderReport& r = g_report;
+    r.draws++;
+    char b[512];
+    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%u regs=%04x e3=%u pre=%u", sh.fk.light,
+                          s.rs[kRsSpecularEnable] ? 1u : 0u, a.regs, a.elements[3].format, a.pretransformed ? 1u : 0u);
+    if (pk.programmable) {
+        std::snprintf(b + n, sizeof(b) - n, " | pixel shader");
+    } else {
+        for (int i = 0; i < 4 && n > 0; i++) {
+            const uint32_t* f = pk.ff[i];
+            if (f[0] <= 1) break;  // the cascade ends at the first disabled stage
+            n += std::snprintf(b + n, sizeof(b) - n, " | s%d cop=%u a1=%02x a2=%02x aop=%u gen=%x ttf=%x fmt=%02x pal=%u %ux%u",
+                               i, f[0], f[1], f[2], f[4], (sh.fk.tex[i] >> 4) & 7, (sh.fk.tex[i] >> 8) & 7,
+                               stages.guest_fmt[i], stages.pal[i], stages.tw[i], stages.th[i]);
+        }
+    }
+    r.lines[b]++;
+    if (++r.since_flush >= 300) {
+        r.since_flush = 0;
+        FlushReport();
+    }
+}
+
+void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
+    if (DepthCopy(in)) return;
+    // RENDER DEBUG (graphics menu, temporary): fixed-function kill switches, to bisect the white blowout on
+    // Galleon's characters — each mode forces one part of the state off for every draw
+    uint32_t dbg = game::Opt().debug_render_mode;
+    if (dbg) {
+        debug_state_ = in;
+        if (dbg == 1) debug_state_.rs[kRsSpecularEnable] = 0;  // NO SPECULAR
+        if (dbg == 4) debug_state_.rs[kRsLighting] = 0;        // NO LIGHTING
+        for (int i = 0; i < 4; i++) {
+            auto& t = debug_state_.tss[size_t(i)];
+            bool kill = dbg == 3 && i > 0;                                        // STAGE 0 ONLY
+            if (dbg == 2 && (t[kTssTexCoordIndex] >> 16 & 7)) kill = true;        // NO TEXGEN STAGES
+            if (kill) {
+                t[kTssColorOp] = 1;  // D3DTOP_DISABLE: the fixed-function cascade ends at the first disabled stage
+                t[kTssAlphaOp] = 1;
+            }
+        }
+    }
+    const State& s = dbg ? debug_state_ : in;
     Assembled& a = asm_;
     if (!Assemble(s, prim, start, count, indices, a)) return;
 
@@ -2851,6 +2929,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
     if (!game::Opt().bloom && GlowComposite(s, stages)) return;
     PixelKey pk = MakePixelKey(s, stages.info);
+    if (dbg == 5) ReportDraw(s, a, sh, stages, pk);  // RENDER DEBUG: WRITE REPORT
     sh.pkey = Hash(&pk, sizeof(pk));
     EnsurePixelShader(pk, sh);
     if (!sh.vs || !sh.ps) return;
@@ -2894,8 +2973,10 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         std::memcpy(ib.cpu, a.index_src, ibytes);
     }
     bool clamp = AnyStageWraps(s) && UnitTexcoords(a);
+    // Galleon builds no vertex programs, so fixed is simply not pretransformed (upstream: also false for program shaders)
+    bool fixed = !a.pretransformed;
     VkSampler samplers[4];
-    for (int i = 0; i < 4; i++) samplers[i] = StageSampler(s, i, stages, clamp);
+    for (int i = 0; i < 4; i++) samplers[i] = StageSampler(s, i, stages, clamp, fixed);
     VkDescriptorSet set = Set(stages.view, samplers);
 
     // the rendering
