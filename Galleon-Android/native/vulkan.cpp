@@ -2855,7 +2855,41 @@ int g_report_draws = 0;
 // texture stage the ops, coordinate generation, guest texture format, palette and size
 void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const DrawTextures& stages,
                 const PixelKey& pk) {
-    char b[384];
+    // RENDER REPORT: the decoded average and peak of stage 0 and 1, to catch over-bright content (cached per texture)
+    static std::map<uint64_t, std::string> tstat_cache;
+    char tstat[128] = {};
+    for (int st = 0; st < 2; st++) {
+        TextureDesc dd;
+        if (!s.textures[st] || !Describe(s.textures[st], dd) || !dd.data) continue;
+        StagePalette tp;
+        ReadStagePalette(s, st, dd, tp);
+        uint64_t key = uint64_t(tp.va) << 32 | dd.data;
+        auto it = tstat_cache.find(key);
+        if (it == tstat_cache.end()) {
+            std::vector<uint8_t> px;
+            uint32_t pitch;
+            DecodeLevel(dd, 0, 0, static_cast<const uint8_t*>(kernel::HostPtr(dd.data)), tp.colours, px, pitch);
+            std::string e;
+            if (px.size() >= 4) {
+                uint64_t r = 0, g = 0, bl = 0, al = 0;
+                uint8_t mr = 0, mg = 0, mb = 0;
+                uint32_t cnt = uint32_t(px.size() / 4);
+                for (uint32_t i = 0; i < cnt; i++) {
+                    uint8_t bb = px[i*4], gg = px[i*4+1], rr = px[i*4+2], aa = px[i*4+3];
+                    r += rr; g += gg; bl += bb; al += aa;
+                    if (rr > mr) mr = rr; if (gg > mg) mg = gg; if (bb > mb) mb = bb;
+                }
+                char tb[64];
+                std::snprintf(tb, sizeof(tb), " t%davg=%02x%02x%02x a%02x max=%02x%02x%02x", st,
+                              uint32_t(r/cnt), uint32_t(g/cnt), uint32_t(bl/cnt), uint32_t(al/cnt), mr, mg, mb);
+                e = tb;
+            }
+            it = tstat_cache.emplace(key, e).first;
+        }
+        int o = std::strlen(tstat);
+        std::snprintf(tstat + o, sizeof(tstat) - o, "%s", it->second.c_str());
+    }
+    char b[512];
     int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x", sh.fk.light,
                           s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format, a.pretransformed ? 1 : 0,
                           s.rs[kRsTextureFactor]);
@@ -2869,7 +2903,7 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
                                i, (int)f[0], f[1], f[2], (int)f[4], (sh.fk.tex[i] >> 4) & 7, (sh.fk.tex[i] >> 8) & 7,
                                stages.guest_fmt[i], (int)stages.pal[i], (int)stages.tw[i], (int)stages.th[i]);
         }
-        std::snprintf(b + n, sizeof(b) - n, "\n");
+        std::snprintf(b + n, sizeof(b) - n, "%s\n", tstat);
     }
     static FILE* f_ = fopen("/storage/emulated/0/Galleon/render_report.txt", "w");
     if (!f_) return;
