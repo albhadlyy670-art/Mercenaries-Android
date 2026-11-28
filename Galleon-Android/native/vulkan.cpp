@@ -2846,7 +2846,8 @@ bool VulkanBackend::GlowComposite(const State& s, const DrawTextures& stages) co
 
 // ---- render report (RENDER DEBUG mode 5, temporary diagnostics for the white-blowout hunt)
 
-int g_setpalette_hits = 0;  // src/d3d/d3d8.cpp's SetPalette HLE bumps this
+extern "C" int g_setpalette_hits;  // extern "C": this file's anonymous namespace must not give it internal linkage
+int g_setpalette_hits = 0;         // src/d3d/d3d8.cpp's SetPalette HLE bumps this
 
 int g_report_draws = 0;
 
