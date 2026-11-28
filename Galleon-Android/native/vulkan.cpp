@@ -579,6 +579,10 @@ struct DrawTextures {
     float wide[4] = {};
     bool blur[4] = {};
     uint32_t gw[4] = {};  // a render target's guest width, 0 for any other texture
+    // RENDER REPORT (temporary diagnostics): the guest texture's own facts
+    uint8_t guest_fmt[4] = {};
+    uint8_t pal[4] = {};
+    uint16_t tw[4] = {}, th[4] = {};
 };
 
 struct DrawShaders {
@@ -2716,6 +2720,7 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
     TexInfo& info = stages.info[stage];
     StagePalette palette;
     ReadStagePalette(s, stage, d, palette);
+    stages.pal[stage] = palette.va != 0;
     const uint64_t key = uint64_t(palette.va) << 32 | d.data;
     Tex& tx = textures_[key];
     bool same = SameTexture(tx, d);
@@ -2746,10 +2751,16 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures& 
     stages.wide[stage] = 0;
     stages.fmt[stage] = kBgra;
     stages.levels[stage] = 1;
+    stages.guest_fmt[stage] = 0;
+    stages.pal[stage] = 0;
+    stages.tw[stage] = stages.th[stage] = 0;
     TextureDesc d;
     if (!s.textures[size_t(stage)] || !Describe(s.textures[size_t(stage)], d)) return VK_NULL_HANDLE;
     const FormatInfo& fi = Format(d.format);
     info.kind = TextureKind(d);
+    stages.guest_fmt[stage] = uint8_t(d.format & 0xFF);
+    stages.tw[stage] = uint16_t(d.width);
+    stages.th[stage] = uint16_t(d.height);
     info.rect = d.linear;
     auto tit = targets_.find(TargetMapKey(d.data, fi.depth));
     if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed)
@@ -2833,6 +2844,42 @@ bool VulkanBackend::GlowComposite(const State& s, const DrawTextures& stages) co
     return false;
 }
 
+// ---- render report (RENDER DEBUG mode 5, temporary diagnostics for the white-blowout hunt)
+
+int g_setpalette_hits = 0;  // src/d3d/d3d8.cpp's SetPalette HLE bumps this
+
+int g_report_draws = 0;
+
+// one compact line per draw, streamed to a file in the game folder: lighting, the vertex colour's format, and per
+// texture stage the ops, coordinate generation, guest texture format, palette and size
+void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const DrawTextures& stages,
+                const PixelKey& pk) {
+    char b[384];
+    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d", sh.fk.light,
+                          s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format, a.pretransformed ? 1 : 0);
+    if (pk.programmable) {
+        std::snprintf(b + n, sizeof(b) - n, " | pixel shader\n");
+    } else {
+        for (int i = 0; i < 4 && n > 0; i++) {
+            const uint32_t* f = pk.ff[i];
+            if (f[0] <= 1) break;  // the cascade ends at the first disabled stage
+            n += std::snprintf(b + n, sizeof(b) - n, " | s%d cop=%d a1=%02x a2=%02x aop=%d gen=%x ttf=%x fmt=%02x pal=%d %dx%d",
+                               i, (int)f[0], f[1], f[2], (int)f[4], (sh.fk.tex[i] >> 4) & 7, (sh.fk.tex[i] >> 8) & 7,
+                               stages.guest_fmt[i], (int)stages.pal[i], (int)stages.tw[i], (int)stages.th[i]);
+        }
+        std::snprintf(b + n, sizeof(b) - n, "\n");
+    }
+    static FILE* f_ = fopen("/storage/emulated/0/Galleon/render_report.txt", "w");
+    if (!f_) return;
+    if (!g_report_draws) fprintf(f_, "render report, SetPalette HLE hits %d\n", g_setpalette_hits);
+    g_report_draws++;
+    fputs(b, f_);
+    if (!(g_report_draws & 0xFF)) {  // keep the file flushed and the SetPalette count current
+        fflush(f_);
+        fprintf(f_, "== %d draws, SetPalette HLE hits %d ==\n", g_report_draws, g_setpalette_hits);
+    }
+}
+
 void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
     if (DepthCopy(in)) return;
     // RENDER DEBUG (graphics menu, temporary): fixed-function kill switches, to bisect the white blowout on
@@ -2874,6 +2921,7 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
     if (!game::Opt().bloom && GlowComposite(s, stages)) return;
     PixelKey pk = MakePixelKey(s, stages.info);
+    if (dbg == 5) ReportDraw(s, a, sh, stages, pk);  // RENDER DEBUG: WRITE REPORT
     sh.pkey = Hash(&pk, sizeof(pk));
     EnsurePixelShader(pk, sh);
     if (!sh.vs || !sh.ps) return;
