@@ -915,7 +915,8 @@ std::string PixelHlsl(const PixelKey& k) {
             body += "outc.rgb = " + D + " + lerp(" + C + ", " + B + ", " + A + ");\n";
             body += "outc.a = " + G + ";\n";
         } else {
-            body += "float4 outc = float4(lerp(fogin.rgb, r0.rgb, fogin.a), r0.a);\n";
+            // the final combiner reads r0 unsigned, a negative alpha reaches the alpha test as 0
+            body += "float4 outc = float4(lerp(fogin.rgb, saturate(r0.rgb), fogin.a), saturate(r0.a));\n";
         }
     } else {
         body += "float4 cur = v0, tmp = 0;\n";
@@ -942,7 +943,8 @@ std::string PixelHlsl(const PixelKey& k) {
             body += F("{ float3 c3 = saturate(%s); float c1 = saturate(%s); %s = float4(c3, c1); }\n", rgb.c_str(), a.c_str(), dst);
         }
         body += "cur.rgb = saturate(cur.rgb + v1.rgb);\n";
-        body += "float4 outc = float4(lerp(fogin.rgb, cur.rgb, fogin.a), cur.a);\n";
+        // the final combiner reads cur unsigned, a negative alpha reaches the alpha test as 0
+        body += "float4 outc = float4(lerp(fogin.rgb, saturate(cur.rgb), fogin.a), saturate(cur.a));\n";
     }
     body += "alphatest(outc.a);\n" + Hooks().Output() + "return outc;\n}\n";
     s += body;
