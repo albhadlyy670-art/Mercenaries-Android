@@ -9,6 +9,9 @@
 
 namespace gpu {
 
+// RENDER DEBUG: halve the fixed-function and custom-program diffuse colour (the blowout bisect), set by the backend
+bool g_debug_half_v0 = false;
+
 namespace {
 
 std::string F(const char* fmt, ...) {
@@ -728,6 +731,7 @@ std::string VertexProgramHlsl(const std::vector<uint32_t>& prog, uint16_t regs, 
         }
         if (k.f(3, 0, 1)) break;  // last instruction
     }
+    if (g_debug_half_v0) s += "    oD0 = float4(oD0.rgb * 0.5, oD0.a);\n";  // RENDER DEBUG: halve custom-program diffuse too
     s += kVsEpilogue;
     return s;
 }
@@ -760,8 +764,6 @@ FixedKey MakeFixedKey(const State& s) {
 }
 
 // RENDER DEBUG: halve the fixed-function diffuse colour (the blowout bisect), set by the backend's debug mode
-bool g_debug_half_v0 = false;
-
 // D3D's fixed function vertex pipeline: transform, lighting in view space, texture coordinate generation and transforms
 std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode, const FixedKey& f) {
     std::string s = Common();

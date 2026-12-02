@@ -962,6 +962,16 @@ void DrawUi(double fps) {
     io.KeyRepeatRate = 0.1f;  // held arrows step ten times a second, ImGui's twenty is too fast for settings
     // scale the font with the output height
     io.FontGlobalScale = std::max(1.0f, io.DisplaySize.y / 720.0f);
+    // RENDER DEBUG: a big badge naming the active mode so a screenshot proves which was on — the small "OFF"
+    // under the round gyro button is the gyroscope's, not this
+    if (uint32_t d = game::Opt().debug_render_mode) {
+        char t[64];
+        std::snprintf(t, sizeof(t), "RENDER DEBUG: %s", kDebugRenderNames[d < 9 ? d : 0]);
+        float fs = std::max(20.0f, io.DisplaySize.y / 30.0f);
+        ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, t);
+        ImGui::GetForegroundDrawList()->AddText(ImGui::GetFont(), fs, ImVec2((io.DisplaySize.x - ts.x) * 0.5f, 8),
+                                                IM_COL32(255, 60, 60, 255), t);
+    }
     if (MenuOpen()) {
         PollCapture();
         DrawPanel();

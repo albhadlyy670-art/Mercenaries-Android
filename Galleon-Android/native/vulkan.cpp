@@ -2914,7 +2914,9 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
                           s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format, a.pretransformed ? 1 : 0,
                           s.rs[kRsTextureFactor]);
     if (pk.programmable) {
-        std::snprintf(b + n, sizeof(b) - n, " | pixel shader\n");
+        const uint32_t* d = s.ps->def;
+        std::snprintf(b + n, sizeof(b) - n, " | pixel shader n=%d ri=%08x,%08x ro=%08x,%08x ab=%08x ef=%08x%s%s\n",
+                      (int)pk.count, d[34], d[35], d[45], d[46], pk.final_abcd, pk.final_efg, tstat, vstat);
     } else {
         for (int i = 0; i < 4 && n > 0; i++) {
             const uint32_t* f = pk.ff[i];
