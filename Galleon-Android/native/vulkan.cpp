@@ -40,6 +40,9 @@
 
 namespace gpu {
 
+// RENDER DEBUG: halve the fixed-function diffuse colour (the blowout bisect), set by the backend's debug mode
+extern bool g_debug_half_v0;  // src/d3d/shaders.cpp: FixedVertexHlsl reads it
+
 namespace {
 
 constexpr int kFrames = 3;
@@ -762,6 +765,7 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
     if (!sh.prog && a.pretransformed) vkey ^= kPretransformedSalt;
     if (!sh.prog) vkey = Hash(&sh.fk, sizeof(sh.fk), vkey);
     if (a.topology == Topology::Points) vkey ^= kPointsSalt;
+    if (g_debug_half_v0) vkey ^= 0xD3B6ull;  // RENDER DEBUG: the halved diffuse needs its own shader
     return vkey;
 }
 
@@ -2844,8 +2848,6 @@ bool VulkanBackend::GlowComposite(const State& s, const DrawTextures& stages) co
     return false;
 }
 
-// ---- render report (RENDER DEBUG mode 5, temporary diagnostics for the white-blowout hunt)
-
 extern "C" int g_setpalette_hits;  // extern "C": this file's anonymous namespace must not give it internal linkage
 int g_setpalette_hits = 0;         // src/d3d/d3d8.cpp's SetPalette HLE bumps this
 
@@ -2939,6 +2941,7 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     // RENDER DEBUG (graphics menu, temporary): fixed-function kill switches, to bisect the white blowout on
     // Galleon's characters — each mode forces one part of the state off for every draw
     uint32_t dbg = game::Opt().debug_render_mode;
+    g_debug_half_v0 = dbg == 7;  // HALVE VERTEX COLOUR
     if (dbg) {
         debug_state_ = in;
         if (dbg == 1) debug_state_.rs[kRsSpecularEnable] = 0;  // NO SPECULAR

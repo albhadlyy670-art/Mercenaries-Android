@@ -759,6 +759,9 @@ FixedKey MakeFixedKey(const State& s) {
     return f;
 }
 
+// RENDER DEBUG: halve the fixed-function diffuse colour (the blowout bisect), set by the backend's debug mode
+bool g_debug_half_v0 = false;
+
 // D3D's fixed function vertex pipeline: transform, lighting in view space, texture coordinate generation and transforms
 std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode, const FixedKey& f) {
     std::string s = Common();
@@ -820,6 +823,7 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
         s += "    oD1 = " + v(4, "float4(0,0,0,0)") + ";\n";
     }
     s += "    oB0 = oD0;\n    oB1 = oD1;\n";
+    if (g_debug_half_v0) s += "    oD0 = float4(oD0.rgb * 0.5, oD0.a);\n";  // RENDER DEBUG: bisect the vertex-colour blowout
     for (int t = 0; t < 4; t++) {
         uint32_t u = f.tex[t], set = u & 3, gen = (u >> 4) & 7, count = (u >> 8) & 7, size = (u >> 12) & 7;
         std::string in = v(9 + int(set), "float4(0,0,0,1)");
