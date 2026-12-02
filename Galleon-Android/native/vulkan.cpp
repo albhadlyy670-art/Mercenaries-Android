@@ -2889,7 +2889,25 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
         int o = std::strlen(tstat);
         std::snprintf(tstat + o, sizeof(tstat) - o, "%s", it->second.c_str());
     }
-    char b[512];
+    // the diffuse vertex colour (v3, D3DCOLOR BGRA): the blowout suspect. Average and peak over the draw's vertices.
+    char vstat[48] = {};
+    const VertexElement& de = a.elements[3];
+    const VertexBuffer& db = a.buffers[de.buffer];
+    if ((a.regs >> 3) & 1 && db.src && db.stride && a.draw_count) {
+        uint64_t r = 0, g = 0, bl = 0;
+        uint8_t mr = 0, mg = 0, mb = 0;
+        uint32_t cnt = std::min(a.draw_count, 64u);
+        for (uint32_t i = 0; i < cnt; i++) {
+            uint32_t px;
+            std::memcpy(&px, db.src + size_t(i) * db.stride + de.offset, 4);
+            uint8_t bb = px & 0xFF, gg = (px >> 8) & 0xFF, rr = (px >> 16) & 0xFF;
+            r += rr; g += gg; bl += bb;
+            if (rr > mr) mr = rr; if (gg > mg) mg = gg; if (bb > mb) mb = bb;
+        }
+        std::snprintf(vstat, sizeof(vstat), " v0=%02x%02x%02x/%02x%02x%02x", uint32_t(r/cnt), uint32_t(g/cnt),
+                      uint32_t(bl/cnt), mr, mg, mb);
+    }
+    char b[560];
     int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x", sh.fk.light,
                           s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format, a.pretransformed ? 1 : 0,
                           s.rs[kRsTextureFactor]);
@@ -2903,7 +2921,7 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
                                i, (int)f[0], f[1], f[2], (int)f[4], (sh.fk.tex[i] >> 4) & 7, (sh.fk.tex[i] >> 8) & 7,
                                stages.guest_fmt[i], (int)stages.pal[i], (int)stages.tw[i], (int)stages.th[i]);
         }
-        std::snprintf(b + n, sizeof(b) - n, "%s\n", tstat);
+        std::snprintf(b + n, sizeof(b) - n, "%s%s\n", tstat, vstat);
     }
     static FILE* f_ = fopen("/storage/emulated/0/Galleon/render_report.txt", "w");
     if (!f_) return;
