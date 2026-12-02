@@ -2951,6 +2951,7 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
             bool kill = dbg == 3 && i > 0;                                        // STAGE 0 ONLY
             if (dbg == 2 && (t[kTssTexCoordIndex] >> 16 & 7)) kill = true;        // NO TEXGEN STAGES
             if (dbg == 6 && i > 0 && t[kTssColorArg1] == 0) kill = true;          // NO SPECULAR OVERLAY (tfactor)
+            if (dbg == 8 && i > 0 && (t[kTssTexCoordIndex] >> 16 & 7) == 2) kill = true;  // NO ENV MAP (reflection texgen)
             if (kill) {
                 t[kTssColorOp] = 1;  // D3DTOP_DISABLE: the fixed-function cascade ends at the first disabled stage
                 t[kTssAlphaOp] = 1;
