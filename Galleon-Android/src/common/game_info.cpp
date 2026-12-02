@@ -58,6 +58,7 @@ void Init() {
     BootLanguage();  // latched before the options can change the setting
     input::LoadBindings();
     audio::SetOutputMode(Opt().audio_output);
+    Opt().debug_render_mode = 8;  // TEMPORARY: boot into NO ENV MAP so the bisect needs no menu steps
 }
 
 void Save(void* table) {
