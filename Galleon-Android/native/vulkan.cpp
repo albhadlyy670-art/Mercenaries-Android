@@ -42,6 +42,7 @@ namespace gpu {
 
 // RENDER DEBUG: halve the fixed-function diffuse colour (the blowout bisect), set by the backend's debug mode
 extern bool g_debug_half_v0;  // src/d3d/shaders.cpp: FixedVertexHlsl reads it
+extern bool g_debug_mark_ps;  // src/d3d/shaders.cpp: PixelHlsl reads it
 
 namespace {
 
@@ -2910,9 +2911,9 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
                       uint32_t(bl/cnt), mr, mg, mb);
     }
     char b[560];
-    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x", sh.fk.light,
+    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x verts=%u idx=%u", sh.fk.light,
                           s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format, a.pretransformed ? 1 : 0,
-                          s.rs[kRsTextureFactor]);
+                          s.rs[kRsTextureFactor], a.index_count ? a.index_count : a.draw_count, a.draw_count);
     if (pk.programmable) {
         const uint32_t* d = s.ps->def;
         std::snprintf(b + n, sizeof(b) - n, " | pixel shader n=%d ri=%08x,%08x ro=%08x,%08x ab=%08x ef=%08x%s%s\n",
@@ -2944,6 +2945,7 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     // Galleon's characters — each mode forces one part of the state off for every draw
     uint32_t dbg = game::Opt().debug_render_mode;
     g_debug_half_v0 = dbg == 7;  // HALVE VERTEX COLOUR
+    g_debug_mark_ps = dbg == 9;  // MARK PIXEL SHADER
     if (dbg) {
         debug_state_ = in;
         if (dbg == 1) debug_state_.rs[kRsSpecularEnable] = 0;  // NO SPECULAR
@@ -2984,6 +2986,7 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     PixelKey pk = MakePixelKey(s, stages.info);
     if (dbg == 5) ReportDraw(s, a, sh, stages, pk);  // RENDER DEBUG: WRITE REPORT
     sh.pkey = Hash(&pk, sizeof(pk));
+    if (g_debug_mark_ps) sh.pkey ^= 0xB10Bull;  // RENDER DEBUG: the magenta-marked shader needs its own cache entry
     EnsurePixelShader(pk, sh);
     if (!sh.vs || !sh.ps) return;
 

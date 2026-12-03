@@ -11,6 +11,8 @@ namespace gpu {
 
 // RENDER DEBUG: halve the fixed-function and custom-program diffuse colour (the blowout bisect), set by the backend
 bool g_debug_half_v0 = false;
+// RENDER DEBUG: paint every programmable pixel shader bright magenta (which pixels the NV2A shader path draws), set by the backend
+bool g_debug_mark_ps = false;
 
 namespace {
 
@@ -952,6 +954,8 @@ std::string PixelHlsl(const PixelKey& k) {
         // the final combiner reads cur unsigned, a negative alpha reaches the alpha test as 0
         body += "float4 outc = float4(lerp(fogin.rgb, saturate(cur.rgb), fogin.a), saturate(cur.a));\n";
     }
+    if (k.programmable && g_debug_mark_ps)
+        body += "    outc = float4(1, 0, 1, 1);  // RENDER DEBUG: MARK PIXEL SHADER\n";
     body += "alphatest(outc.a);\n" + Hooks().Output() + "return outc;\n}\n";
     s += body;
     return k.quad ? QuadHlsl(std::move(s)) : s;
