@@ -44,6 +44,7 @@ namespace gpu {
 extern bool g_debug_half_v0;  // src/d3d/shaders.cpp: FixedVertexHlsl reads it
 extern bool g_debug_mark_ps;  // src/d3d/shaders.cpp: PixelHlsl reads it
 extern bool g_debug_raw_ps;   // src/d3d/shaders.cpp: PixelHlsl reads it
+extern bool g_debug_uv_ps;    // src/d3d/shaders.cpp: PixelHlsl reads it
 
 namespace {
 
@@ -2955,7 +2956,8 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     uint32_t dbg = game::Opt().debug_render_mode;
     g_debug_half_v0 = dbg == 7;  // HALVE VERTEX COLOUR
     g_debug_mark_ps = dbg == 9;  // MARK PIXEL SHADER
-    g_debug_raw_ps = dbg == 10;  // RAW STAGE 0 TEX
+    g_debug_raw_ps = dbg == 10 || dbg == 11;  // RAW STAGE 0 TEX (11 also writes the report)
+    g_debug_uv_ps = dbg == 12;                // UV AS COLOR
     if (dbg) {
         debug_state_ = in;
         if (dbg == 1) debug_state_.rs[kRsSpecularEnable] = 0;  // NO SPECULAR
@@ -2994,9 +2996,13 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
     if (!game::Opt().bloom && GlowComposite(s, stages)) return;
     PixelKey pk = MakePixelKey(s, stages.info);
-    if (dbg == 5) ReportDraw(s, a, sh, stages, pk);  // RENDER DEBUG: WRITE REPORT
+    if (dbg == 5 || dbg == 11) ReportDraw(s, a, sh, stages, pk);  // RENDER DEBUG: WRITE REPORT
     sh.pkey = Hash(&pk, sizeof(pk));
-    if (g_debug_mark_ps) sh.pkey ^= 0xB10Bull;  // RENDER DEBUG: the magenta-marked shader needs its own cache entry
+    // RENDER DEBUG: every override changes the shader source, so each mode needs its own cache entry — sharing
+    // one would hand a stale source back when the mode changes mid-session
+    if (g_debug_mark_ps) sh.pkey ^= 0xB10Bull;
+    if (g_debug_raw_ps) sh.pkey ^= 0xC0FFEEull;
+    if (g_debug_uv_ps) sh.pkey ^= 0xD00Dull;
     EnsurePixelShader(pk, sh);
     if (!sh.vs || !sh.ps) return;
 
