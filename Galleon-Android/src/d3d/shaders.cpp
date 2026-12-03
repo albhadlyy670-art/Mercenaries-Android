@@ -965,7 +965,7 @@ std::string PixelHlsl(const PixelKey& k) {
     if (k.programmable && g_debug_raw_ps)
         body += "    outc = float4(t0.rgb, 1);  // RENDER DEBUG: RAW STAGE 0 TEX\n";
     if (k.programmable && g_debug_uv_ps)
-        body += "    outc = float4(tc0.xy, 0, 1);  // RENDER DEBUG: UV AS COLOR\n";
+        body += "    outc = float4(tc0.xy, tc1.xy);  // RENDER DEBUG: UV AS COLOR, rg = stage 0's coords, ba = stage 1's\n";
     if (!k.programmable && g_debug_mark_ff)
         body += "    outc = float4(0, 1, 0, 1);  // RENDER DEBUG: MARK FIXED-FUNCTION\n";
     body += "alphatest(outc.a);\n" + Hooks().Output() + "return outc;\n}\n";
