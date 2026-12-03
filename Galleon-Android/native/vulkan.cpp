@@ -45,6 +45,7 @@ extern bool g_debug_half_v0;  // src/d3d/shaders.cpp: FixedVertexHlsl reads it
 extern bool g_debug_mark_ps;  // src/d3d/shaders.cpp: PixelHlsl reads it
 extern bool g_debug_raw_ps;   // src/d3d/shaders.cpp: PixelHlsl reads it
 extern bool g_debug_uv_ps;    // src/d3d/shaders.cpp: PixelHlsl reads it
+extern bool g_debug_mark_ff;  // src/d3d/shaders.cpp: PixelHlsl reads it
 
 namespace {
 
@@ -2920,10 +2921,11 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
         so += std::snprintf(sstat + so, sizeof(sstat) - so, " s%d=%02x/%d/%ux%u", st, stages.guest_fmt[st],
                             (int)stages.pal[st], (unsigned)stages.tw[st], (unsigned)stages.th[st]);
     char b[720];
-    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x verts=%u idx=%u fog=%d fm=%u fc=%08x",
+    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x verts=%u idx=%u fog=%d fm=%u fc=%08x fs=%08x fe=%08x fd=%08x",
                           sh.fk.light, s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format,
                           a.pretransformed ? 1 : 0, s.rs[kRsTextureFactor], a.index_count ? a.index_count : a.draw_count,
-                          a.draw_count, (int)s.rs[kRsFogEnable], (unsigned)s.rs[kRsFogTableMode], s.rs[kRsFogColor]);
+                          a.draw_count, (int)s.rs[kRsFogEnable], (unsigned)s.rs[kRsFogTableMode], s.rs[kRsFogColor],
+                          s.rs[kRsFogStart], s.rs[kRsFogEnd], s.rs[kRsFogDensity]);
     if (pk.programmable) {
         const uint32_t* d = s.ps->def;
         std::snprintf(b + n, sizeof(b) - n, " | pixel shader n=%d ri=%08x,%08x ro=%08x,%08x ab=%08x ef=%08x%s%s%s\n",
@@ -2982,9 +2984,10 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     // Galleon's characters — each mode forces one part of the state off for every draw
     uint32_t dbg = game::Opt().debug_render_mode;
     g_debug_half_v0 = dbg == 7;  // HALVE VERTEX COLOUR
-    g_debug_mark_ps = dbg == 9;  // MARK PIXEL SHADER
+    g_debug_mark_ps = dbg == 9 || dbg == 13;  // MARK PIXEL SHADER (13 also marks the fixed function green)
     g_debug_raw_ps = dbg == 10 || dbg == 11;  // RAW STAGE 0 TEX (11 also writes the report)
     g_debug_uv_ps = dbg == 12;                // UV AS COLOR
+    g_debug_mark_ff = dbg == 13;              // MARK BOTH PATHS (with 9: magenta = shader, green = fixed function)
     if (dbg) {
         debug_state_ = in;
         if (dbg == 1) debug_state_.rs[kRsSpecularEnable] = 0;  // NO SPECULAR
@@ -3030,6 +3033,7 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     if (g_debug_mark_ps) sh.pkey ^= 0xB10Bull;
     if (g_debug_raw_ps) sh.pkey ^= 0xC0FFEEull;
     if (g_debug_uv_ps) sh.pkey ^= 0xD00Dull;
+    if (g_debug_mark_ff) sh.pkey ^= 0xEE13ull;
     EnsurePixelShader(pk, sh);
     if (!sh.vs || !sh.ps) return;
 

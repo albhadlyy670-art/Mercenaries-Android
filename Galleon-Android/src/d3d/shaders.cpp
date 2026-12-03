@@ -17,6 +17,8 @@ bool g_debug_mark_ps = false;
 bool g_debug_raw_ps = false;
 // RENDER DEBUG: output the texture coordinates as a colour (collapsed UVs are one flat colour), set by the backend
 bool g_debug_uv_ps = false;
+// RENDER DEBUG: paint the fixed-function pixel shaders green so one screenshot separates the two paths, set by the backend
+bool g_debug_mark_ff = false;
 
 namespace {
 
@@ -964,6 +966,8 @@ std::string PixelHlsl(const PixelKey& k) {
         body += "    outc = float4(t0.rgb, 1);  // RENDER DEBUG: RAW STAGE 0 TEX\n";
     if (k.programmable && g_debug_uv_ps)
         body += "    outc = float4(tc0.xy, 0, 1);  // RENDER DEBUG: UV AS COLOR\n";
+    if (!k.programmable && g_debug_mark_ff)
+        body += "    outc = float4(0, 1, 0, 1);  // RENDER DEBUG: MARK FIXED-FUNCTION\n";
     body += "alphatest(outc.a);\n" + Hooks().Output() + "return outc;\n}\n";
     s += body;
     return k.quad ? QuadHlsl(std::move(s)) : s;
