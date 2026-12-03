@@ -2938,14 +2938,41 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
         }
         std::snprintf(b + n, sizeof(b) - n, "%s%s\n", tstat, vstat);
     }
+    // RENDER REPORT: one line per draw is unreadable — a minute of play is hundreds of MB and the line of
+    // interest sits mid-file with no way to reach it — so the report keeps one line per unique draw (the state,
+    // mesh, bound textures and vertex colour that decide its pixels), prefixed FAM <id>, and repeats each family's
+    // count at the periodic marker
     static FILE* f_ = fopen("/storage/emulated/0/Galleon/render_report.txt", "w");
     if (!f_) return;
-    if (!g_report_draws) fprintf(f_, "render report, SetPalette HLE hits %d\n", g_setpalette_hits);
+    struct Fam {
+        uint32_t n = 0, seen = 0;
+        int idx = 0;
+    };
+    static std::map<std::string, Fam> fams;
+    static uint32_t over_cap = 0;
+    if (!g_report_draws)
+        fprintf(f_, "render report, SetPalette HLE hits %d\none line per unique draw; FAM <id> n=<count> updates at the marker\n",
+                g_setpalette_hits);
     g_report_draws++;
-    fputs(b, f_);
-    if (!(g_report_draws & 0xFF)) {  // keep the file flushed and the SetPalette count current
+    auto fit = fams.find(b);
+    if (fit == fams.end()) {
+        if (fams.size() < 512) {
+            int idx = int(fams.size());
+            fit = fams.emplace(std::string(b), Fam{1, 0, idx}).first;
+            fprintf(f_, "FAM %d: %s", idx, b);
+        } else
+            over_cap++;
+    } else
+        fit->second.n++;
+    if (!(g_report_draws & 0xFF)) {  // keep the file flushed and the counts current
         fflush(f_);
-        fprintf(f_, "== %d draws, SetPalette HLE hits %d ==\n", g_report_draws, g_setpalette_hits);
+        for (auto& e : fams)
+            if (e.second.n != e.second.seen) {
+                e.second.seen = e.second.n;
+                fprintf(f_, "FAM %d n=%u\n", e.second.idx, e.second.n);
+            }
+        fprintf(f_, "== %d draws (+%u past the 512-family cap), %d families, SetPalette HLE hits %d ==\n", g_report_draws,
+                over_cap, unsigned(fams.size()), g_setpalette_hits);
     }
 }
 
