@@ -43,6 +43,7 @@ namespace gpu {
 // RENDER DEBUG: halve the fixed-function diffuse colour (the blowout bisect), set by the backend's debug mode
 extern bool g_debug_half_v0;  // src/d3d/shaders.cpp: FixedVertexHlsl reads it
 extern bool g_debug_mark_ps;  // src/d3d/shaders.cpp: PixelHlsl reads it
+extern bool g_debug_raw_ps;   // src/d3d/shaders.cpp: PixelHlsl reads it
 
 namespace {
 
@@ -2910,14 +2911,22 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
         std::snprintf(vstat, sizeof(vstat), " v0=%02x%02x%02x/%02x%02x%02x", uint32_t(r/cnt), uint32_t(g/cnt),
                       uint32_t(bl/cnt), mr, mg, mb);
     }
-    char b[560];
-    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x verts=%u idx=%u", sh.fk.light,
-                          s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format, a.pretransformed ? 1 : 0,
-                          s.rs[kRsTextureFactor], a.index_count ? a.index_count : a.draw_count, a.draw_count);
+    // per stage the guest texture's format, palette and size, 0/0x0 for a stage with none bound: on a pixel shader
+    // line this is what tells a white stand-in apart from nothing bound at all
+    char sstat[128] = {};
+    int so = 0;
+    for (int st = 0; st < 4 && so < int(sizeof(sstat)) - 24; st++)
+        so += std::snprintf(sstat + so, sizeof(sstat) - so, " s%d=%02x/%d/%ux%u", st, stages.guest_fmt[st],
+                            (int)stages.pal[st], (unsigned)stages.tw[st], (unsigned)stages.th[st]);
+    char b[720];
+    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x verts=%u idx=%u fog=%d fm=%u fc=%08x",
+                          sh.fk.light, s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format,
+                          a.pretransformed ? 1 : 0, s.rs[kRsTextureFactor], a.index_count ? a.index_count : a.draw_count,
+                          a.draw_count, (int)s.rs[kRsFogEnable], (unsigned)s.rs[kRsFogTableMode], s.rs[kRsFogColor]);
     if (pk.programmable) {
         const uint32_t* d = s.ps->def;
-        std::snprintf(b + n, sizeof(b) - n, " | pixel shader n=%d ri=%08x,%08x ro=%08x,%08x ab=%08x ef=%08x%s%s\n",
-                      (int)pk.count, d[34], d[35], d[45], d[46], pk.final_abcd, pk.final_efg, tstat, vstat);
+        std::snprintf(b + n, sizeof(b) - n, " | pixel shader n=%d ri=%08x,%08x ro=%08x,%08x ab=%08x ef=%08x%s%s%s\n",
+                      (int)pk.count, d[34], d[35], d[45], d[46], pk.final_abcd, pk.final_efg, sstat, tstat, vstat);
     } else {
         for (int i = 0; i < 4 && n > 0; i++) {
             const uint32_t* f = pk.ff[i];
@@ -2946,6 +2955,7 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     uint32_t dbg = game::Opt().debug_render_mode;
     g_debug_half_v0 = dbg == 7;  // HALVE VERTEX COLOUR
     g_debug_mark_ps = dbg == 9;  // MARK PIXEL SHADER
+    g_debug_raw_ps = dbg == 10;  // RAW STAGE 0 TEX
     if (dbg) {
         debug_state_ = in;
         if (dbg == 1) debug_state_.rs[kRsSpecularEnable] = 0;  // NO SPECULAR

@@ -58,7 +58,7 @@ void Init() {
     BootLanguage();  // latched before the options can change the setting
     input::LoadBindings();
     audio::SetOutputMode(Opt().audio_output);
-    Opt().debug_render_mode = 9;  // TEMPORARY: boot into MARK PIXEL SHADER so the bisect needs no menu steps
+    Opt().debug_render_mode = 10;  // TEMPORARY: boot into RAW STAGE 0 TEX so the bisect needs no menu steps
 }
 
 void Save(void* table) {
