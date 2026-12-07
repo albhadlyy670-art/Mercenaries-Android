@@ -42,6 +42,10 @@ namespace gpu {
 
 // RENDER DEBUG: halve the fixed-function diffuse colour (the blowout bisect), set by the backend's debug mode
 extern bool g_debug_half_v0;  // src/d3d/shaders.cpp: FixedVertexHlsl reads it
+extern bool g_debug_mark_ps;  // src/d3d/shaders.cpp: PixelHlsl reads it
+extern bool g_debug_raw_ps;   // src/d3d/shaders.cpp: PixelHlsl reads it
+extern bool g_debug_uv_ps;    // src/d3d/shaders.cpp: PixelHlsl reads it
+extern bool g_debug_mark_ff;  // src/d3d/shaders.cpp: PixelHlsl reads it
 
 namespace {
 
@@ -2909,14 +2913,60 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
         std::snprintf(vstat, sizeof(vstat), " v0=%02x%02x%02x/%02x%02x%02x", uint32_t(r/cnt), uint32_t(g/cnt),
                       uint32_t(bl/cnt), mr, mg, mb);
     }
-    char b[560];
-    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x", sh.fk.light,
-                          s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format, a.pretransformed ? 1 : 0,
-                          s.rs[kRsTextureFactor]);
+    // the stage-0 texture coordinate set's u,v: the collapsed-UV suspect. Average and range over the draw's vertices,
+    // so a coordinate set that is all-zero (or missing) shows up here instead of only in the rendered pixels
+    char ustat[80] = {};
+    {
+        int tset = int(sh.fk.tex[0] & 3);
+        int treg = 9 + tset;
+        if ((a.regs >> treg) & 1) {
+            const VertexElement& te = a.elements[treg];
+            const VertexBuffer& tb = a.buffers[te.buffer];
+            if (tb.src && tb.stride && a.draw_count) {
+                uint32_t cnt = std::min(a.draw_count, 64u);
+                float su = 0, sv = 0, mn = 0, mx = 0, mn2 = 0, mx2 = 0;
+                bool first = true;
+                for (uint32_t i = 0; i < cnt; i++) {
+                    float uv[2];
+                    std::memcpy(uv, tb.src + size_t(i) * tb.stride + te.offset, sizeof(uv));
+                    su += uv[0]; sv += uv[1];
+                    if (first) { mn = mx = uv[0]; mn2 = mx2 = uv[1]; first = false; }
+                    if (uv[0] < mn) mn = uv[0];
+                    if (uv[0] > mx) mx = uv[0];
+                    if (uv[1] < mn2) mn2 = uv[1];
+                    if (uv[1] > mx2) mx2 = uv[1];
+                }
+                if (!first)
+                    std::snprintf(ustat, sizeof(ustat), " uv=%.3f,%.3f/%.3f,%.3f..%.3f,%.3f",
+                                  su / cnt, sv / cnt, mn, mn2, mx, mx2);
+            }
+        }
+    }
+    // per stage the guest texture's format, palette and size, 0/0x0 for a stage with none bound: on a pixel shader
+    // line this is what tells a white stand-in apart from nothing bound at all
+    char sstat[128] = {};
+    int so = 0;
+    for (int st = 0; st < 4 && so < int(sizeof(sstat)) - 24; st++)
+        so += std::snprintf(sstat + so, sizeof(sstat) - so, " s%d=%02x/%d/%ux%u", st, stages.guest_fmt[st],
+                            (int)stages.pal[st], (unsigned)stages.tw[st], (unsigned)stages.th[st]);
+    // per stage the fixed-function texgen state (gen = coordinate generation, ttf = transform count): on a pixel
+    // shader line the coordinates still come from this vertex pipeline, so a collapsed u is told apart from a
+    // missing vertex set by gen/ttf plus the uv stat above
+    char gstat[96] = {};
+    int go = 0;
+    for (int st = 0; st < 4 && go < int(sizeof(gstat)) - 20; st++)
+        go += std::snprintf(gstat + go, sizeof(gstat) - go, " s%dg=%x/t%x", st,
+                            (sh.fk.tex[st] >> 4) & 7, (sh.fk.tex[st] >> 8) & 7);
+    char b[720];
+    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x verts=%u idx=%u fog=%d fm=%u fc=%08x fs=%08x fe=%08x fd=%08x",
+                          sh.fk.light, s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format,
+                          a.pretransformed ? 1 : 0, s.rs[kRsTextureFactor], a.index_count ? a.index_count : a.draw_count,
+                          a.draw_count, (int)s.rs[kRsFogEnable], (unsigned)s.rs[kRsFogTableMode], s.rs[kRsFogColor],
+                          s.rs[kRsFogStart], s.rs[kRsFogEnd], s.rs[kRsFogDensity]);
     if (pk.programmable) {
         const uint32_t* d = s.ps->def;
-        std::snprintf(b + n, sizeof(b) - n, " | pixel shader n=%d ri=%08x,%08x ro=%08x,%08x ab=%08x ef=%08x%s%s\n",
-                      (int)pk.count, d[34], d[35], d[45], d[46], pk.final_abcd, pk.final_efg, tstat, vstat);
+        std::snprintf(b + n, sizeof(b) - n, " | pixel shader n=%d ri=%08x,%08x ro=%08x,%08x ab=%08x ef=%08x%s%s%s%s%s\n",
+                      (int)pk.count, d[34], d[35], d[45], d[46], pk.final_abcd, pk.final_efg, sstat, gstat, tstat, vstat, ustat);
     } else {
         for (int i = 0; i < 4 && n > 0; i++) {
             const uint32_t* f = pk.ff[i];
@@ -2927,14 +2977,41 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
         }
         std::snprintf(b + n, sizeof(b) - n, "%s%s\n", tstat, vstat);
     }
+    // RENDER REPORT: one line per draw is unreadable — a minute of play is hundreds of MB and the line of
+    // interest sits mid-file with no way to reach it — so the report keeps one line per unique draw (the state,
+    // mesh, bound textures and vertex colour that decide its pixels), prefixed FAM <id>, and repeats each family's
+    // count at the periodic marker
     static FILE* f_ = fopen("/storage/emulated/0/Galleon/render_report.txt", "w");
     if (!f_) return;
-    if (!g_report_draws) fprintf(f_, "render report, SetPalette HLE hits %d\n", g_setpalette_hits);
+    struct Fam {
+        uint32_t n = 0, seen = 0;
+        int idx = 0;
+    };
+    static std::map<std::string, Fam> fams;
+    static uint32_t over_cap = 0;
+    if (!g_report_draws)
+        fprintf(f_, "render report, SetPalette HLE hits %d\none line per unique draw; FAM <id> n=<count> updates at the marker\n",
+                g_setpalette_hits);
     g_report_draws++;
-    fputs(b, f_);
-    if (!(g_report_draws & 0xFF)) {  // keep the file flushed and the SetPalette count current
+    auto fit = fams.find(b);
+    if (fit == fams.end()) {
+        if (fams.size() < 512) {
+            int idx = int(fams.size());
+            fit = fams.emplace(std::string(b), Fam{1, 0, idx}).first;
+            fprintf(f_, "FAM %d: %s", idx, b);
+        } else
+            over_cap++;
+    } else
+        fit->second.n++;
+    if (!(g_report_draws & 0xFF)) {  // keep the file flushed and the counts current
         fflush(f_);
-        fprintf(f_, "== %d draws, SetPalette HLE hits %d ==\n", g_report_draws, g_setpalette_hits);
+        for (auto& e : fams)
+            if (e.second.n != e.second.seen) {
+                e.second.seen = e.second.n;
+                fprintf(f_, "FAM %d n=%u\n", e.second.idx, e.second.n);
+            }
+        fprintf(f_, "== %d draws (+%u past the 512-family cap), %d families, SetPalette HLE hits %d ==\n", g_report_draws,
+                over_cap, unsigned(fams.size()), g_setpalette_hits);
     }
 }
 
@@ -2944,6 +3021,10 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     // Galleon's characters — each mode forces one part of the state off for every draw
     uint32_t dbg = game::Opt().debug_render_mode;
     g_debug_half_v0 = dbg == 7;  // HALVE VERTEX COLOUR
+    g_debug_mark_ps = dbg == 9 || dbg == 13;  // MARK PIXEL SHADER (13 also marks the fixed function green)
+    g_debug_raw_ps = dbg == 10 || dbg == 11;  // RAW STAGE 0 TEX (11 also writes the report)
+    g_debug_uv_ps = dbg == 12;                // UV AS COLOR
+    g_debug_mark_ff = dbg == 13;              // MARK BOTH PATHS (with 9: magenta = shader, green = fixed function)
     if (dbg) {
         debug_state_ = in;
         if (dbg == 1) debug_state_.rs[kRsSpecularEnable] = 0;  // NO SPECULAR
@@ -2982,8 +3063,14 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
     if (!game::Opt().bloom && GlowComposite(s, stages)) return;
     PixelKey pk = MakePixelKey(s, stages.info);
-    if (dbg == 5) ReportDraw(s, a, sh, stages, pk);  // RENDER DEBUG: WRITE REPORT
+    if (dbg == 5 || dbg == 11) ReportDraw(s, a, sh, stages, pk);  // RENDER DEBUG: WRITE REPORT
     sh.pkey = Hash(&pk, sizeof(pk));
+    // RENDER DEBUG: every override changes the shader source, so each mode needs its own cache entry — sharing
+    // one would hand a stale source back when the mode changes mid-session
+    if (g_debug_mark_ps) sh.pkey ^= 0xB10Bull;
+    if (g_debug_raw_ps) sh.pkey ^= 0xC0FFEEull;
+    if (g_debug_uv_ps) sh.pkey ^= 0xD00Dull;
+    if (g_debug_mark_ff) sh.pkey ^= 0xEE13ull;
     EnsurePixelShader(pk, sh);
     if (!sh.vs || !sh.ps) return;
 
