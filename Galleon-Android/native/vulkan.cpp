@@ -2913,6 +2913,44 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
         std::snprintf(vstat, sizeof(vstat), " v0=%02x%02x%02x/%02x%02x%02x", uint32_t(r/cnt), uint32_t(g/cnt),
                       uint32_t(bl/cnt), mr, mg, mb);
     }
+    // the vertex texture coordinate sets' u,v: the collapsed-UV suspect. Average and range over the draw's
+    // vertices for every texture register present, so a set that is all-zero, missing, or mismatched to the
+    // stage's index shows up here instead of only in the rendered pixels
+    char ustat[160] = {};
+    {
+        int so2 = 0;
+        for (int treg = 9; treg < 13 && so2 < int(sizeof(ustat)) - 32; treg++) {
+            if (!((a.regs >> treg) & 1)) continue;
+            const VertexElement& te = a.elements[treg];
+            const VertexBuffer& tb = a.buffers[te.buffer];
+            if (!(tb.src && tb.stride && a.draw_count)) continue;
+            uint32_t cnt = std::min(a.draw_count, 64u);
+            float su = 0, sv = 0, mn = 0, mx = 0, mn2 = 0, mx2 = 0;
+            bool first = true;
+            for (uint32_t i = 0; i < cnt; i++) {
+                float uv[2];
+                std::memcpy(uv, tb.src + size_t(i) * tb.stride + te.offset, sizeof(uv));
+                su += uv[0]; sv += uv[1];
+                if (first) { mn = mx = uv[0]; mn2 = mx2 = uv[1]; first = false; }
+                if (uv[0] < mn) mn = uv[0];
+                if (uv[0] > mx) mx = uv[0];
+                if (uv[1] < mn2) mn2 = uv[1];
+                if (uv[1] > mx2) mx2 = uv[1];
+            }
+            if (first) continue;
+            so2 += std::snprintf(ustat + so2, sizeof(ustat) - so2, " uv%d=%.2f,%.2f/%.2f,%.2f..%.2f,%.2f",
+                                 treg - 9, su / cnt, sv / cnt, mn, mn2, mx, mx2);
+        }
+    }
+    // the stage-0 set's vertex element (host format and byte offset): the offset is what the GPU reads the
+    // coordinate from, so a mismatch with the FVF's layout is the collapsed-u cause
+    char e9stat[32] = {};
+    {
+        int treg = 9 + int(sh.fk.tex[0] & 3);
+        if ((a.regs >> treg) & 1)
+            std::snprintf(e9stat, sizeof(e9stat), " e9=%02x/%u", (int)a.elements[treg].format,
+                          (unsigned)a.elements[treg].offset);
+    }
     // per stage the guest texture's format, palette and size, 0/0x0 for a stage with none bound: on a pixel shader
     // line this is what tells a white stand-in apart from nothing bound at all
     char sstat[128] = {};
@@ -2920,16 +2958,24 @@ void ReportDraw(const State& s, const Assembled& a, const DrawShaders& sh, const
     for (int st = 0; st < 4 && so < int(sizeof(sstat)) - 24; st++)
         so += std::snprintf(sstat + so, sizeof(sstat) - so, " s%d=%02x/%d/%ux%u", st, stages.guest_fmt[st],
                             (int)stages.pal[st], (unsigned)stages.tw[st], (unsigned)stages.th[st]);
+    // per stage the fixed-function texgen state (gen = coordinate generation, ttf = transform count): on a pixel
+    // shader line the coordinates still come from this vertex pipeline, so a collapsed u is told apart from a
+    // missing vertex set by gen/ttf plus the uv stat above
+    char gstat[96] = {};
+    int go = 0;
+    for (int st = 0; st < 4 && go < int(sizeof(gstat)) - 24; st++)
+        go += std::snprintf(gstat + go, sizeof(gstat) - go, " s%dg=%x/t%x/s%d", st,
+                            (sh.fk.tex[st] >> 4) & 7, (sh.fk.tex[st] >> 8) & 7, int(sh.fk.tex[st] & 3));
     char b[720];
-    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d regs=%04x e3=%d pre=%d tf=%08x verts=%u idx=%u fog=%d fm=%u fc=%08x fs=%08x fe=%08x fd=%08x",
-                          sh.fk.light, s.rs[kRsSpecularEnable] ? 1 : 0, a.regs, (int)a.elements[3].format,
+    int n = std::snprintf(b, sizeof(b), "lit=%x sp=%d vs=%d fvf=%08x regs=%04x e3=%d pre=%d tf=%08x verts=%u idx=%u fog=%d fm=%u fc=%08x fs=%08x fe=%08x fd=%08x",
+                          sh.fk.light, s.rs[kRsSpecularEnable] ? 1 : 0, sh.prog ? 1 : 0, (unsigned)s.vs_handle, a.regs, (int)a.elements[3].format,
                           a.pretransformed ? 1 : 0, s.rs[kRsTextureFactor], a.index_count ? a.index_count : a.draw_count,
                           a.draw_count, (int)s.rs[kRsFogEnable], (unsigned)s.rs[kRsFogTableMode], s.rs[kRsFogColor],
                           s.rs[kRsFogStart], s.rs[kRsFogEnd], s.rs[kRsFogDensity]);
     if (pk.programmable) {
         const uint32_t* d = s.ps->def;
-        std::snprintf(b + n, sizeof(b) - n, " | pixel shader n=%d ri=%08x,%08x ro=%08x,%08x ab=%08x ef=%08x%s%s%s\n",
-                      (int)pk.count, d[34], d[35], d[45], d[46], pk.final_abcd, pk.final_efg, sstat, tstat, vstat);
+        std::snprintf(b + n, sizeof(b) - n, " | pixel shader n=%d ri=%08x,%08x ro=%08x,%08x ab=%08x ef=%08x%s%s%s%s%s%s\n",
+                      (int)pk.count, d[34], d[35], d[45], d[46], pk.final_abcd, pk.final_efg, sstat, gstat, tstat, vstat, ustat, e9stat);
     } else {
         for (int i = 0; i < 4 && n > 0; i++) {
             const uint32_t* f = pk.ff[i];
