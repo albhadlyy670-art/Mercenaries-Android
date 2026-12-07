@@ -254,6 +254,56 @@ endif()
 file(WRITE ${_fc} "${_fc_src}")
 endif()
 
+# GALLEON-FILE-FIXES-FVF: the SDK's fixed-function vertex path mishandles D3DFVF_XYZ.
+#   (1) PickLayout treats bit 0 of vs_handle as "programmable vs" and returns the s.vs
+#       declaration layout even when no vertex program is bound (vs==0). Fixed-function draws then
+#       use the shader declaration, whose register 9 (stage-0 texcoord) is mapped to a D3DCOLOR
+#       element at offset 0 (where the position belongs), so the sampler reads position bytes and
+#       collapses to u=0 (the white-figure defect). Fall back to FvfInputs when the shader has no
+#       program.
+#   (2) Pretransformed uses the same bit-0 test; mirror the fallback.
+#   (3) FvfInputs decodes the position type with `switch (fvf & 0xE)`, which masks off bit 0 and
+#       never decodes D3DFVF_XYZ (0x1). Change the mask to 0xF, add case 0x1 (float3), and fix
+#       case 0x2 (XYZW) which incorrectly used float3 instead of float4.
+string(READ ${SDK}/runtime/gpu/vertex.cpp _vfc_src)
+if(NOT _vfc_src MATCHES "GALLEON-FILE-FIXES-FVF")
+    set(_vfc_src "${_vfc_src}")
+    string(REPLACE
+"const VertexShader* PickLayout(const State& s, VertexShader& fvf_layout) {
+    if (!(s.vs_handle & 1)) {
+        FvfInputs(s.vs_handle, fvf_layout);
+        return &fvf_layout;
+    }
+    return s.vs.get();
+}"
+"const VertexShader* PickLayout(const State& s, VertexShader& fvf_layout) {
+    // GALLEON-FILE-FIXES-FVF
+    if (!(s.vs_handle & 1) || !s.vs || s.vs->program.empty()) {
+        FvfInputs(s.vs_handle, fvf_layout);
+        return &fvf_layout;
+    }
+    return s.vs.get();
+}" _vfc_src "${_vfc_src}")
+    string(REPLACE
+"bool Pretransformed(const State& s) {
+    return !(s.vs_handle & 1) && (s.vs_handle & 0xE) == 0x4;
+}"
+"bool Pretransformed(const State& s) {
+    if ((s.vs_handle & 1) && s.vs && !s.vs->program.empty()) return false;
+    return (s.vs_handle & 0xE) == 0x4;
+}" _vfc_src "${_vfc_src}")
+    string(REPLACE
+"    switch (fvf & 0xE) {
+        case 0x2: add(0, 0x32); break;
+        case 0x4: add(0, 0x42); break;"
+"    switch (fvf & 0xF) {
+        case 0x1: add(0, 0x32); break;
+        case 0x2: add(0, 0x42); break;
+        case 0x4: add(0, 0x42); break;" _vfc_src "${_vfc_src}")
+    file(WRITE ${SDK}/runtime/gpu/vertex.cpp "${_vfc_src}")
+    message(STATUS "GALLEON-FILE-FIXES-FVF: patched SDK vertex.cpp fixed-function layout")
+endif()
+
 # GALLEON-WRITE-FLUSH: a profile file comes back 20 bytes short. The game writes Prefs.prf as 1335 data bytes at 0
 # and a 20-byte SHA-1 trailer at 1335, keeps that handle open and reads the file through a second handle (it checks
 # the trailer before it accepts the profile). Every transfer seeks first, and the seek flushes the previous fwrite

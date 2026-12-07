@@ -757,7 +757,10 @@ FixedKey MakeFixedKey(const State& s) {
     for (int t = 0; t < 4; t++) {
         uint32_t tci = s.tss[size_t(t)][kTssTexCoordIndex], ttf = s.tss[size_t(t)][kTssTextureTransformFlags];
         uint32_t set = tci & 3, size = 2;
-        if (s.vs && (s.vs_handle & 1)) {
+        // Mirror the SDK's PickLayout: bit 0 alone does not mean a program is bound. When no
+        // vertex program is bound, the texcoord size comes from the FVF bits (bits 16+2i), not
+        // the (mis-parsed) shader declaration.
+        if (s.vs && (s.vs_handle & 1) && !s.vs->program.empty()) {
             uint32_t ty = s.vs->inputs[9 + set].type;
             size = ty == 0x16 ? 3 : std::min<uint32_t>(ty >> 4, 4);  // 0x16 NORMPACKED3
             if (ty >> 4 > 4) size = 3;
