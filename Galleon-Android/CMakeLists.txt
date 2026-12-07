@@ -265,7 +265,7 @@ endif()
 #   (3) FvfInputs decodes the position type with `switch (fvf & 0xE)`, which masks off bit 0 and
 #       never decodes D3DFVF_XYZ (0x1). Change the mask to 0xF, add case 0x1 (float3), and fix
 #       case 0x2 (XYZW) which incorrectly used float3 instead of float4.
-string(READ ${SDK}/runtime/gpu/vertex.cpp _vfc_src)
+file(READ ${SDK}/runtime/gpu/vertex.cpp _vfc_src)
 if(NOT _vfc_src MATCHES "GALLEON-FILE-FIXES-FVF")
     set(_vfc_src "${_vfc_src}")
     string(REPLACE
