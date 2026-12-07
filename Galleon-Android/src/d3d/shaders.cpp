@@ -11,6 +11,14 @@ namespace gpu {
 
 // RENDER DEBUG: halve the fixed-function and custom-program diffuse colour (the blowout bisect), set by the backend
 bool g_debug_half_v0 = false;
+// RENDER DEBUG: paint every programmable pixel shader bright magenta (which pixels the NV2A shader path draws), set by the backend
+bool g_debug_mark_ps = false;
+// RENDER DEBUG: output stage 0's raw sample instead of the final combiner (is the bound texture white?), set by the backend
+bool g_debug_raw_ps = false;
+// RENDER DEBUG: output the texture coordinates as a colour (collapsed UVs are one flat colour), set by the backend
+bool g_debug_uv_ps = false;
+// RENDER DEBUG: paint the fixed-function pixel shaders green so one screenshot separates the two paths, set by the backend
+bool g_debug_mark_ff = false;
 
 namespace {
 
@@ -952,6 +960,14 @@ std::string PixelHlsl(const PixelKey& k) {
         // the final combiner reads cur unsigned, a negative alpha reaches the alpha test as 0
         body += "float4 outc = float4(lerp(fogin.rgb, saturate(cur.rgb), fogin.a), saturate(cur.a));\n";
     }
+    if (k.programmable && g_debug_mark_ps)
+        body += "    outc = float4(1, 0, 1, 1);  // RENDER DEBUG: MARK PIXEL SHADER\n";
+    if (k.programmable && g_debug_raw_ps)
+        body += "    outc = float4(t0.rgb, 1);  // RENDER DEBUG: RAW STAGE 0 TEX\n";
+    if (k.programmable && g_debug_uv_ps)
+        body += "    outc = float4(tc0.xy, tc1.xy);  // RENDER DEBUG: UV AS COLOR, rg = stage 0's coords, ba = stage 1's\n";
+    if (!k.programmable && g_debug_mark_ff)
+        body += "    outc = float4(0, 1, 0, 1);  // RENDER DEBUG: MARK FIXED-FUNCTION\n";
     body += "alphatest(outc.a);\n" + Hooks().Output() + "return outc;\n}\n";
     s += body;
     return k.quad ? QuadHlsl(std::move(s)) : s;
