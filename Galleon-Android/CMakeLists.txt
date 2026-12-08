@@ -50,10 +50,10 @@ if(NOT _fc_src MATCHES "GALLEON-FILE-FIXES")
 string(REPLACE [[Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
     std::string p = Normalize(xbox_path);
     if (root_handle) {
-        if (auto f = FileFromHandle(root_handle)) p = Normalize(f->xbox + "\\" + p);
+        if (auto f = FileFromHandle(root_handle)) p = Normalize(f->xbox + "\" + p);
     }]] [[Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
     std::string p = Normalize(xbox_path);
-    bool absolute = p.size() >= 2 && (p[1] == ':' || p.compare(0, 4, "\\??\\") == 0);
+    bool absolute = p.size() >= 2 && (p[1] == ':' || p.compare(0, 4, "\\??\") == 0);
     if (root_handle && !absolute) {
         if (auto f = FileFromHandle(root_handle)) {
             if (!f->entry && !f->host.empty()) {
@@ -69,7 +69,7 @@ string(REPLACE [[Target Resolve(const std::string& xbox_path, uint32_t root_hand
                 }
                 return {MatchCase(f->host, parts).string()};
             }
-            p = Normalize(f->xbox + "\\" + p);
+            p = Normalize(f->xbox + "\" + p);
         }
     }]] _fc_src "${_fc_src}")
 string(REPLACE [[        case 10: {  // rename: ReplaceIfExists, RootDirectory, FileName (ANSI_STRING inline)
@@ -285,7 +285,6 @@ if(NOT _vfc_src MATCHES "GALLEON-FILE-FIXES-FVF")
                 offset += type == 0x02 ? 0 : TypeSize(type);" _vfc_src "${_vfc_src}")
     file(WRITE ${SDK}/runtime/gpu/texture.cpp "${_vfc_src}")
     message(STATUS "GALLEON-FILE-FIXES-FVF: patched SDK texture.cpp ParseDeclaration type conversion")
-endif()
 endif()
 
 # GALLEON-WRITE-FLUSH: a profile file comes back 20 bytes short. The game writes Prefs.prf as 1335 data bytes at 0
