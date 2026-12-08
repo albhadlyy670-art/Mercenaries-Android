@@ -262,10 +262,12 @@ endif()
 #       collapses to u=0 (the white-figure defect). Fall back to FvfInputs when the shader has no
 #       program.
 #   (2) Pretransformed uses the same bit-0 test; mirror the fallback.
-#   (3) FvfInputs decodes the position type with `switch (fvf & 0xE)`. Bit 0 is the programmable-vs
-#       flag (set when PickLayout falls back), so the 0xE mask correctly excludes it. But case 0x2
-#       (D3DFVF_XYZW) incorrectly used float3 (0x32) instead of float4 (0x42). Fix case 0x2 only;
-#       do NOT change the mask to 0xF or add case 0x1, because bit 0 is the flag in this path.
+#   (3) FvfInputs decodes the position type with `switch (fvf & 0xE)`. When PickLayout falls back,
+#       vs_handle has bit 0 set as the programmable-vs flag, and the position type bits (1-3) are 0
+#       for the dominant FVF values. The 0xE mask yields 0, hitting default -> no position element ->
+#       black screen. Change the mask to 0xF so bit 0 is included, and add case 0x1 (float3) as a
+#       default position when the type bits are 0 (the flag is set). Keep case 0x2 as 0x32 (XYZ,
+#       float3) — the SDK's shifted encoding means 0x2 is XYZ, not XYZW.
 file(READ ${SDK}/runtime/gpu/vertex.cpp _vfc_src)
 if(NOT _vfc_src MATCHES "GALLEON-FILE-FIXES-FVF")
     set(_vfc_src "${_vfc_src}")
@@ -297,8 +299,9 @@ if(NOT _vfc_src MATCHES "GALLEON-FILE-FIXES-FVF")
 "    switch (fvf & 0xE) {
         case 0x2: add(0, 0x32); break;
         case 0x4: add(0, 0x42); break;"
-"    switch (fvf & 0xE) {
-        case 0x2: add(0, 0x42); break;
+"    switch (fvf & 0xF) {
+        case 0x1: add(0, 0x32); break;
+        case 0x2: add(0, 0x32); break;
         case 0x4: add(0, 0x42); break;" _vfc_src "${_vfc_src}")
     file(WRITE ${SDK}/runtime/gpu/vertex.cpp "${_vfc_src}")
     message(STATUS "GALLEON-FILE-FIXES-FVF: patched SDK vertex.cpp fixed-function layout")
