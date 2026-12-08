@@ -254,57 +254,38 @@ endif()
 file(WRITE ${_fc} "${_fc_src}")
 endif()
 
-# GALLEON-FILE-FIXES-FVF: the SDK's fixed-function vertex path mishandles D3DFVF_XYZ.
-#   (1) PickLayout treats bit 0 of vs_handle as "programmable vs" and returns the s.vs
-#       declaration layout even when no vertex program is bound (vs==0). Fixed-function draws then
-#       use the shader declaration, whose register 9 (stage-0 texcoord) is mapped to a D3DCOLOR
-#       element at offset 0 (where the position belongs), so the sampler reads position bytes and
-#       collapses to u=0 (the white-figure defect). Fall back to FvfInputs when the shader has no
-#       program.
-#   (2) Pretransformed uses the same bit-0 test; mirror the fallback.
-#   (3) FvfInputs decodes the position type with `switch (fvf & 0xE)`. When PickLayout falls back,
-#       vs_handle has bit 0 set as the programmable-vs flag, and the position type bits (1-3) are 0
-#       for the dominant FVF values. The 0xE mask yields 0, hitting default -> no position element ->
-#       black screen. Change the mask to 0xF so bit 0 is included, and add case 0x1 (float3) as a
-#       default position when the type bits are 0 (the flag is set). Keep case 0x2 as 0x32 (XYZ,
-#       float3) — the SDK's shifted encoding means 0x2 is XYZ, not XYZW.
-file(READ ${SDK}/runtime/gpu/vertex.cpp _vfc_src)
+# GALLEON-FILE-FIXES-FVF: the SDK's ParseDeclaration stores raw D3DVSDT type constants
+# (e.g. 0x23 for FLOAT3, 0x24 for FLOAT4) in vs.inputs[reg].type, but HostFormat and TypeSize
+# expect the SDK's own type encoding (0x32 for float3, 0x42 for float4). D3DCOLOR (0x40) and
+# FLOAT2 (0x22) happen to match, but FLOAT3/FLOAT4 do not. This causes wrong offset calculations
+# (TypeSize returns 8 bytes for FLOAT3 instead of 12) and unreadable elements (HostFormat returns
+# {} for 0x23), shifting all subsequent element offsets and producing the white-figure defect and
+# distortion. Convert D3DVSDT constants to the SDK's encoding in ParseDeclaration.
+#
+# The earlier approach of patching FvfInputs/PickLayout was wrong: vs_handle is a vertex shader
+# handle (memory address with bit 0 set), not an FVF value. Passing it to FvfInputs decodes random
+# bits from a pointer, producing a garbage layout. The declaration layout is the correct one for
+# vertex-shader draws — it just needs the type encoding fixed.
+file(READ ${SDK}/runtime/gpu/texture.cpp _vfc_src)
 if(NOT _vfc_src MATCHES "GALLEON-FILE-FIXES-FVF")
-    set(_vfc_src "${_vfc_src}")
     string(REPLACE
-"const VertexShader* PickLayout(const State& s, VertexShader& fvf_layout) {
-    if (!(s.vs_handle & 1)) {
-        FvfInputs(s.vs_handle, fvf_layout);
-        return &fvf_layout;
-    }
-    return s.vs.get();
-}"
-"const VertexShader* PickLayout(const State& s, VertexShader& fvf_layout) {
-    // GALLEON-FILE-FIXES-FVF
-    if (!(s.vs_handle & 1) || !s.vs || s.vs->program.empty()) {
-        FvfInputs(s.vs_handle, fvf_layout);
-        return &fvf_layout;
-    }
-    return s.vs.get();
-}" _vfc_src "${_vfc_src}")
-    string(REPLACE
-"bool Pretransformed(const State& s) {
-    return !(s.vs_handle & 1) && (s.vs_handle & 0xE) == 0x4;
-}"
-"bool Pretransformed(const State& s) {
-    if ((s.vs_handle & 1) && s.vs && !s.vs->program.empty()) return false;
-    return (s.vs_handle & 0xE) == 0x4;
-}" _vfc_src "${_vfc_src}")
-    string(REPLACE
-"    switch (fvf & 0xE) {
-        case 0x2: add(0, 0x32); break;
-        case 0x4: add(0, 0x42); break;"
-"    switch (fvf & 0xF) {
-        case 0x1: add(0, 0x32); break;
-        case 0x2: add(0, 0x32); break;
-        case 0x4: add(0, 0x42); break;" _vfc_src "${_vfc_src}")
-    file(WRITE ${SDK}/runtime/gpu/vertex.cpp "${_vfc_src}")
-    message(STATUS "GALLEON-FILE-FIXES-FVF: patched SDK vertex.cpp fixed-function layout")
+"                uint32_t reg = t & 15, type = (t >> 16) & 0xFF;
+                if (type != 0x02) vs.inputs[reg] = {stream, offset, type};  // 0x02 D3DVSDT_NONE
+                offset += type == 0x02 ? 0 : TypeSize(type);"
+"                uint32_t reg = t & 15, type = (t >> 16) & 0xFF;
+                // GALLEON-FILE-FIXES-FVF: convert D3DVSDT constants to the SDK's type encoding
+                if (type == 0x23) type = 0x32;          // D3DVSDT_FLOAT3 -> float3
+                else if (type == 0x24) type = 0x42;     // D3DVSDT_FLOAT4 -> float4
+                else if (type == 0x21) type = 0x12;     // D3DVSDT_FLOAT1 -> float1
+                else if (type == 0x41) type = 0x44;     // D3DVSDT_UBYTE4 -> byte4
+                else if (type == 0x42) type = 0x21;     // D3DVSDT_SHORT2 -> short2
+                else if (type == 0x43) type = 0x41;     // D3DVSDT_SHORT4 -> short4
+                LOG_FIRST(32, \"gpu: decl reg %u type %02X -> %02X off %u\", reg, (t >> 16) & 0xFF, type, offset);
+                if (type != 0x02) vs.inputs[reg] = {stream, offset, type};  // 0x02 D3DVSDT_NONE
+                offset += type == 0x02 ? 0 : TypeSize(type);" _vfc_src "${_vfc_src}")
+    file(WRITE ${SDK}/runtime/gpu/texture.cpp "${_vfc_src}")
+    message(STATUS "GALLEON-FILE-FIXES-FVF: patched SDK texture.cpp ParseDeclaration type conversion")
+endif()
 endif()
 
 # GALLEON-WRITE-FLUSH: a profile file comes back 20 bytes short. The game writes Prefs.prf as 1335 data bytes at 0
