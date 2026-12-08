@@ -287,6 +287,24 @@ if(NOT _vfc_src MATCHES "GALLEON-FILE-FIXES-FVF")
     message(STATUS "GALLEON-FILE-FIXES-FVF: patched SDK texture.cpp ParseDeclaration type conversion")
 endif()
 
+# GALLEON-DEBUG-LAYOUT: dump the vertex layout (register, stream, offset, type) in CollectRegs
+# to diagnose the white-figure defect (texcoord read from wrong offset)
+file(READ ${SDK}/runtime/gpu/vertex.cpp _vdbg_src)
+if(NOT _vdbg_src MATCHES "GALLEON-DEBUG-LAYOUT")
+    string(REPLACE
+"        const auto& st = s.streams[size_t(in.stream)];
+        if (!st.vb) continue;
+        regs[nregs++] = r;
+        out.regs |= uint16_t(1u << r);"
+"        const auto& st = s.streams[size_t(in.stream)];
+        if (!st.vb) continue;
+        LOG_FIRST(32, \"gpu: layout v%d str %d off %u type %02X\", r, in.stream, in.offset, in.type);
+        regs[nregs++] = r;
+        out.regs |= uint16_t(1u << r);" _vdbg_src "${_vdbg_src}")
+    file(WRITE ${SDK}/runtime/gpu/vertex.cpp "${_vdbg_src}")
+    message(STATUS "GALLEON-DEBUG-LAYOUT: patched SDK vertex.cpp CollectRegs debug log")
+endif()
+
 # GALLEON-WRITE-FLUSH: a profile file comes back 20 bytes short. The game writes Prefs.prf as 1335 data bytes at 0
 # and a 20-byte SHA-1 trailer at 1335, keeps that handle open and reads the file through a second handle (it checks
 # the trailer before it accepts the profile). Every transfer seeks first, and the seek flushes the previous fwrite
