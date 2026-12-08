@@ -305,6 +305,41 @@ if(NOT _vdbg_src MATCHES "GALLEON-DEBUG-LAYOUT")
     message(STATUS "GALLEON-DEBUG-LAYOUT: patched SDK vertex.cpp CollectRegs debug log")
 endif()
 
+# GALLEON-LOG-TO-SD: mirror every log line to /sdcard/Download/galleon_gpu.log so the player can read it
+# with any file-manager app — no adb, no root, no PC. The default log goes to the app's private external
+# storage (ExeDir/logs), which file managers can't browse on modern Android. This opens a second file in the
+# public Download folder and writes the same line to it on every Write.
+file(READ ${SDK}/runtime/core/log.cpp _lgs_src)
+if(NOT _lgs_src MATCHES "GALLEON-LOG-TO-SD")
+    string(REPLACE
+"static std::mutex g_mutex;
+static FILE* g_file = nullptr;
+static std::string g_path;"
+"static std::mutex g_mutex;
+static FILE* g_file = nullptr;
+static FILE* g_sd = nullptr;  // GALLEON-LOG-TO-SD: mirror to /sdcard/Download
+static std::string g_path;" _lgs_src "${_lgs_src}")
+    string(REPLACE
+"    std::fwrite(line, 1, size_t(n), stderr);
+}
+
+void Flush() {"
+"    std::fwrite(line, 1, size_t(n), stderr);
+    if (g_sd) { std::fwrite(line, 1, size_t(n), g_sd); std::fflush(g_sd); }  // GALLEON-LOG-TO-SD
+}
+
+void Flush() {" _lgs_src "${_lgs_src}")
+    string(REPLACE
+"void Init(const std::string& dir, const std::string& prefix, bool append) {
+    std::lock_guard<std::mutex> lock(g_mutex);"
+"void Init(const std::string& dir, const std::string& prefix, bool append) {
+    // GALLEON-LOG-TO-SD: open the public mirror file
+    if (!g_sd) g_sd = std::fopen(\"/sdcard/Download/galleon_gpu.log\", \"w\");
+    std::lock_guard<std::mutex> lock(g_mutex);" _lgs_src "${_lgs_src}")
+    file(WRITE ${SDK}/runtime/core/log.cpp "${_lgs_src}")
+    message(STATUS "GALLEON-LOG-TO-SD: patched SDK log.cpp to mirror to /sdcard/Download/galleon_gpu.log")
+endif()
+
 # GALLEON-WRITE-FLUSH: a profile file comes back 20 bytes short. The game writes Prefs.prf as 1335 data bytes at 0
 # and a 20-byte SHA-1 trailer at 1335, keeps that handle open and reads the file through a second handle (it checks
 # the trailer before it accepts the profile). Every transfer seeks first, and the seek flushes the previous fwrite
