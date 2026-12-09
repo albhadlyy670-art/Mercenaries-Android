@@ -1890,15 +1890,23 @@ void d3d8_vsh_parse_declaration(const DWORD *pDeclaration)
                 if (type != 0x02) {  /* not D3DVSDT_NONE */
                     DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
                     UINT comp = 0;
+                    /* Map SDK type encodings to DXGI_FORMAT, matching the SDK's
+                     * HostFormat table. The log shows the game sends these
+                     * encodings: 0x32=float3, 0x40=D3DCOLOR, 0x22=float2. */
                     switch (type) {
-                        case 0x21: fmt = DXGI_FORMAT_R32_FLOAT; comp = 1; break;      /* FLOAT1 */
-                        case 0x22: fmt = DXGI_FORMAT_R32G32_FLOAT; comp = 2; break;   /* FLOAT2 */
-                        case 0x23: fmt = DXGI_FORMAT_R32G32B32_FLOAT; comp = 3; break; /* FLOAT3 */
-                        case 0x24: fmt = DXGI_FORMAT_R32G32B32A32_FLOAT; comp = 4; break; /* FLOAT4 */
-                        case 0x40: fmt = DXGI_FORMAT_B8G8R8A8_UNORM; comp = 4; break;  /* D3DCOLOR */
-                        case 0x41: fmt = DXGI_FORMAT_R8G8B8A8_UNORM; comp = 4; break;  /* UBYTE4 */
-                        case 0x42: fmt = DXGI_FORMAT_R16G16_SNORM; comp = 2; break;   /* SHORT2 */
-                        case 0x43: fmt = DXGI_FORMAT_R16G16B16A16_SNORM; comp = 4; break; /* SHORT4 */
+                        case 0x12: fmt = DXGI_FORMAT_R32_FLOAT; comp = 1; break;
+                        case 0x22: fmt = DXGI_FORMAT_R32G32_FLOAT; comp = 2; break;
+                        case 0x32: fmt = DXGI_FORMAT_R32G32B32_FLOAT; comp = 3; break;
+                        case 0x42: fmt = DXGI_FORMAT_R32G32B32A32_FLOAT; comp = 4; break;
+                        case 0x40: fmt = DXGI_FORMAT_B8G8R8A8_UNORM; comp = 4; break;
+                        case 0x44: fmt = DXGI_FORMAT_R8G8B8A8_UNORM; comp = 4; break;
+                        case 0x11: fmt = DXGI_FORMAT_R16_SNORM; comp = 1; break;
+                        case 0x21: fmt = DXGI_FORMAT_R16G16_SNORM; comp = 2; break;
+                        case 0x31: fmt = DXGI_FORMAT_R16G16B16A16_SNORM; comp = 4; break;
+                        case 0x41: fmt = DXGI_FORMAT_R16G16B16A16_SNORM; comp = 4; break;
+                        case 0x14: fmt = DXGI_FORMAT_R8_UNORM; comp = 1; break;
+                        case 0x24: fmt = DXGI_FORMAT_R8G8_UNORM; comp = 2; break;
+                        case 0x34: fmt = DXGI_FORMAT_R8G8B8A8_UNORM; comp = 4; break;
                         default: break;
                     }
                     if (fmt != DXGI_FORMAT_UNKNOWN) {
@@ -1909,14 +1917,19 @@ void d3d8_vsh_parse_declaration(const DWORD *pDeclaration)
                     }
                     uint32_t sz;
                     switch (type) {
-                        case 0x21: sz = 4; break;
+                        case 0x12: sz = 4; break;
                         case 0x22: sz = 8; break;
-                        case 0x23: sz = 12; break;
-                        case 0x24: sz = 16; break;
+                        case 0x32: sz = 12; break;
+                        case 0x42: sz = 16; break;
                         case 0x40: sz = 4; break;
-                        case 0x41: sz = 4; break;
-                        case 0x42: sz = 4; break;
-                        case 0x43: sz = 8; break;
+                        case 0x44: sz = 4; break;
+                        case 0x11: sz = 2; break;
+                        case 0x21: sz = 4; break;
+                        case 0x31: sz = 8; break;
+                        case 0x41: sz = 8; break;
+                        case 0x14: sz = 1; break;
+                        case 0x24: sz = 2; break;
+                        case 0x34: sz = 4; break;
                         default: sz = 0; break;
                     }
                     offset += sz;
