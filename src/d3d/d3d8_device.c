@@ -4262,7 +4262,12 @@ static HRESULT __stdcall dev_LightEnable(IDirect3DDevice8 *self, DWORD Index, BO
 
 static HRESULT __stdcall dev_CreateVertexShader(IDirect3DDevice8 *self, const DWORD *pDeclaration, const DWORD *pFunction, DWORD *pHandle, DWORD Usage)
 {
-    (void)self; (void)pDeclaration; (void)Usage;
+    (void)self; (void)Usage;
+    /* GALLEON-FIX-VSH-DECL: parse the D3DVSD declaration so the HLSL VS input
+     * layout is populated. Without this, g_vsh_input_formats stays at
+     * DXGI_FORMAT_UNKNOWN, create_vsh_input_layout returns NULL, no input
+     * layout is bound, and the VS reads zero vertex data (white figure). */
+    d3d8_vsh_parse_declaration(pDeclaration);
     if (!pHandle) return E_INVALIDARG;
     if (!pFunction) return E_INVALIDARG;
     /* Count instructions: each is 4 DWORDs, last has bit 0 of word[3] set (END flag) */

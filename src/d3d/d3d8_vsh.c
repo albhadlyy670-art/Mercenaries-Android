@@ -1853,6 +1853,84 @@ void d3d8_vsh_set_constant(int start_reg, const float *data, int count)
     }
 }
 
+/* GALLEON-FIX-VSH-DECL: parse a D3DVSD declaration and set the input layout.
+ * dev_CreateVertexShader ignores pDeclaration, so g_vsh_input_formats stayed
+ * at DXGI_FORMAT_UNKNOWN for all inputs. create_vsh_input_layout then returned
+ * NULL and no input layout was bound — the HLSL VS read zero vertex data,
+ * producing the white-figure defect and color distortions. */
+void d3d8_vsh_parse_declaration(const DWORD *pDeclaration)
+{
+    DXGI_FORMAT formats[NV2A_VS_MAX_INPUTS];
+    UINT offsets[NV2A_VS_MAX_INPUTS];
+    UINT components[NV2A_VS_MAX_INPUTS];
+    uint32_t bgra_mask = 0;
+    int stream = 0;
+    uint32_t offset = 0;
+    int i;
+
+    memset(formats, 0, sizeof(formats));
+    memset(offsets, 0, sizeof(offsets));
+    memset(components, 0, sizeof(components));
+
+    if (!pDeclaration) return;
+
+    for (i = 0; i < 1024; i++) {
+        uint32_t t = pDeclaration[i];
+        if (t == 0xFFFFFFFF) break;  /* D3DVSD_END */
+        uint32_t kind = t >> 29;
+        if (kind == 1) {  /* STREAM */
+            if (t & (1u << 28)) continue;  /* tessellator stream */
+            stream = 0;  /* GALLEON-FIX-STREAM-OFFSET: force stream 0 */
+        } else if (kind == 2) {  /* STREAMDATA */
+            if (t & (1u << 28)) {  /* SKIP */
+                uint32_t n = (t >> 16) & 0xFF;
+                offset += (t & (1u << 27)) ? n : n * 4;
+            } else {
+                uint32_t reg = t & 15, type = (t >> 16) & 0xFF;
+                if (type != 0x02) {  /* not D3DVSDT_NONE */
+                    DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
+                    UINT comp = 0;
+                    switch (type) {
+                        case 0x21: fmt = DXGI_FORMAT_R32_FLOAT; comp = 1; break;      /* FLOAT1 */
+                        case 0x22: fmt = DXGI_FORMAT_R32G32_FLOAT; comp = 2; break;   /* FLOAT2 */
+                        case 0x23: fmt = DXGI_FORMAT_R32G32B32_FLOAT; comp = 3; break; /* FLOAT3 */
+                        case 0x24: fmt = DXGI_FORMAT_R32G32B32A32_FLOAT; comp = 4; break; /* FLOAT4 */
+                        case 0x40: fmt = DXGI_FORMAT_B8G8R8A8_UNORM; comp = 4; break;  /* D3DCOLOR */
+                        case 0x41: fmt = DXGI_FORMAT_R8G8B8A8_UNORM; comp = 4; break;  /* UBYTE4 */
+                        case 0x42: fmt = DXGI_FORMAT_R16G16_SNORM; comp = 2; break;   /* SHORT2 */
+                        case 0x43: fmt = DXGI_FORMAT_R16G16B16A16_SNORM; comp = 4; break; /* SHORT4 */
+                        default: break;
+                    }
+                    if (fmt != DXGI_FORMAT_UNKNOWN) {
+                        formats[reg] = fmt;
+                        offsets[reg] = offset;
+                        components[reg] = comp;
+                        if (type == 0x40) bgra_mask |= (1u << reg);  /* D3DCOLOR: bytes BGRA */
+                    }
+                    uint32_t sz;
+                    switch (type) {
+                        case 0x21: sz = 4; break;
+                        case 0x22: sz = 8; break;
+                        case 0x23: sz = 12; break;
+                        case 0x24: sz = 16; break;
+                        case 0x40: sz = 4; break;
+                        case 0x41: sz = 4; break;
+                        case 0x42: sz = 4; break;
+                        case 0x43: sz = 8; break;
+                        default: sz = 0; break;
+                    }
+                    offset += sz;
+                }
+            }
+        } else if (kind == 4) {  /* CONSTMEM */
+            uint32_t count = (t >> 25) & 15;
+            i += (int)count * 4;
+        }
+    }
+
+    d3d8_vsh_set_input_layout(formats, offsets, components, bgra_mask);
+}
+
 void d3d8_vsh_set_input_layout(
     const DXGI_FORMAT formats[NV2A_VS_MAX_INPUTS],
     const UINT offsets[NV2A_VS_MAX_INPUTS],

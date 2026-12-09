@@ -354,6 +354,8 @@ void d3d8_vsh_set_input_layout(const DXGI_FORMAT formats[NV2A_VS_MAX_INPUTS],
                                 const UINT offsets[NV2A_VS_MAX_INPUTS],
                                 const UINT components[NV2A_VS_MAX_INPUTS],
                                 uint32_t bgra_mask);
+/* GALLEON-FIX-VSH-DECL: parse a D3DVSD declaration and set the input layout */
+void d3d8_vsh_parse_declaration(const DWORD *pDeclaration);
 /* Precompile a title-owned program/layout without binding it or using a slot. */
 typedef struct NV2AVshWarmup {
     DWORD microcode[NV2A_VS_MAX_INSTRUCTIONS * 4];
