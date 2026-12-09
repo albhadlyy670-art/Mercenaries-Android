@@ -290,9 +290,11 @@ endif()
 # GALLEON-FIX-STREAM-OFFSET: ParseDeclaration resets offset to 0 when a STREAM token switches to
 # a fresh stream (vs.stream_stride[stream] == 0). The game sends STREAM tokens between each
 # STREAMDATA element, switching streams, so every element gets offset 0 — the texcoord (v9)
-# reads position bytes, producing the white-figure defect. Fix: when the new stream has no
-# stride yet (0), keep the current offset instead of resetting. Also log STREAM tokens to
-# confirm the stream-switching hypothesis.
+# reads position bytes, producing the white-figure defect. The STREAM tokens also switch to
+# different stream numbers (1, 2, 3...), but the game's vertex buffer is only on stream 0, so
+# CollectRegs skips elements on non-zero streams — texcoord and diffuse are lost, producing the
+# white figure and color distortions. Fix: force stream = 0 always and keep the offset
+# sequential, so all elements land on stream 0 with correct offsets.
 file(READ ${SDK}/runtime/gpu/texture.cpp _sof_src)
 if(NOT _sof_src MATCHES "GALLEON-FIX-STREAM-OFFSET")
     string(REPLACE
@@ -305,13 +307,15 @@ if(NOT _sof_src MATCHES "GALLEON-FIX-STREAM-OFFSET")
 "        if (kind == 1) {  // STREAM
             if (t & (1u << 28)) continue;  // tessellator stream
             vs.stream_stride[size_t(stream)] = std::max(vs.stream_stride[size_t(stream)], offset);
-            stream = int(t & 15);
+            // GALLEON-FIX-STREAM-OFFSET: force stream 0 and keep sequential offset.
+            // The game's vertex buffer is only on stream 0; STREAM tokens that switch to
+            // other streams would leave elements on streams with no vertex buffer, which
+            // CollectRegs skips (white figure + color distortion).
+            stream = 0;
             { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 32) LOGR(\"gpu: stream -> %d off %u (stride %u)\", stream, offset, vs.stream_stride[size_t(stream)]); }
-            // GALLEON-FIX-STREAM-OFFSET: don't reset offset to 0 when switching to a fresh stream
-            if (vs.stream_stride[size_t(stream)]) offset = vs.stream_stride[size_t(stream)];
         } else if (kind == 2) {  // STREAMDATA" _sof_src "${_sof_src}")
     file(WRITE ${SDK}/runtime/gpu/texture.cpp "${_sof_src}")
-    message(STATUS "GALLEON-FIX-STREAM-OFFSET: patched SDK texture.cpp STREAM handler to preserve offset on fresh streams")
+    message(STATUS "GALLEON-FIX-STREAM-OFFSET: patched SDK texture.cpp STREAM handler to force stream 0 and keep sequential offset")
 endif()
 
 # GALLEON-DEBUG-LAYOUT: dump the vertex layout (register, stream, offset, type) in CollectRegs
