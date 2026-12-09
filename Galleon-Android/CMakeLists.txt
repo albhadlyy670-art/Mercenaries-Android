@@ -280,7 +280,7 @@ if(NOT _vfc_src MATCHES "GALLEON-FILE-FIXES-FVF")
                 else if (type == 0x41) type = 0x44;     // D3DVSDT_UBYTE4 -> byte4
                 else if (type == 0x42) type = 0x21;     // D3DVSDT_SHORT2 -> short2
                 else if (type == 0x43) type = 0x41;     // D3DVSDT_SHORT4 -> short4
-                LOGR(\"gpu: decl reg %u type %02X -> %02X off %u\", reg, (t >> 16) & 0xFF, type, offset);
+                { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 32) LOGR(\"gpu: decl reg %u type %02X -> %02X off %u\", reg, (t >> 16) & 0xFF, type, offset); }
                 if (type != 0x02) vs.inputs[reg] = {stream, offset, type};  // 0x02 D3DVSDT_NONE
                 offset += type == 0x02 ? 0 : TypeSize(type);" _vfc_src "${_vfc_src}")
     file(WRITE ${SDK}/runtime/gpu/texture.cpp "${_vfc_src}")
@@ -298,7 +298,7 @@ if(NOT _vdbg_src MATCHES "GALLEON-DEBUG-LAYOUT")
         out.regs |= uint16_t(1u << r);"
 "        const auto& st = s.streams[size_t(in.stream)];
         if (!st.vb) continue;
-        LOGR(\"gpu: layout v%d str %d off %u type %02X\", r, in.stream, in.offset, in.type);
+        { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 32) LOGR(\"gpu: layout v%d str %d off %u type %02X\", r, in.stream, in.offset, in.type); }
         regs[nregs++] = r;
         out.regs |= uint16_t(1u << r);" _vdbg_src "${_vdbg_src}")
     file(WRITE ${SDK}/runtime/gpu/vertex.cpp "${_vdbg_src}")
