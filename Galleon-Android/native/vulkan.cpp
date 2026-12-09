@@ -3084,6 +3084,18 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
     if (!game::Opt().bloom && GlowComposite(s, stages)) return;
     PixelKey pk = MakePixelKey(s, stages.info);
+    // GALLEON-DEBUG-TEX: log texture state for the first 32 draws
+    { static std::atomic<int> _td{0}; if (_td.fetch_add(1, std::memory_order_relaxed) < 32) {
+        char _tdbg[192];
+        int _o = std::snprintf(_tdbg, sizeof(_tdbg), "tex: s0=%02x/%dx%d/%d proj=%d",
+                               stages.guest_fmt[0], stages.tw[0], stages.th[0], stages.pal[0],
+                               (pk.proj & 1) ? 1 : 0);
+        for (int _i = 0; _i < 4 && _o < int(sizeof(_tdbg)) - 40; _i++) {
+            _o += std::snprintf(_tdbg + _o, sizeof(_tdbg) - _o, " s%d=%02x/%dx%d",
+                                _i, stages.guest_fmt[_i], stages.tw[_i], stages.th[_i]);
+        }
+        LOGR("%s ff0=%x,%x", _tdbg, pk.ff[0][0], pk.ff[0][1]);
+    }}
     if (dbg == 5 || dbg == 11) ReportDraw(s, a, sh, stages, pk);  // RENDER DEBUG: WRITE REPORT
     sh.pkey = Hash(&pk, sizeof(pk));
     // RENDER DEBUG: every override changes the shader source, so each mode needs its own cache entry — sharing
