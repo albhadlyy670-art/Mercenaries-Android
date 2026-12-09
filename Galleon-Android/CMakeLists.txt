@@ -306,7 +306,7 @@ if(NOT _sof_src MATCHES "GALLEON-FIX-STREAM-OFFSET")
             if (t & (1u << 28)) continue;  // tessellator stream
             vs.stream_stride[size_t(stream)] = std::max(vs.stream_stride[size_t(stream)], offset);
             stream = int(t & 15);
-            { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 32) LOGR(\\\"gpu: stream -> %d off %u (stride %u)\\\", stream, offset, vs.stream_stride[size_t(stream)]); }
+            { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 32) LOGR(\"gpu: stream -> %d off %u (stride %u)\", stream, offset, vs.stream_stride[size_t(stream)]); }
             // GALLEON-FIX-STREAM-OFFSET: don't reset offset to 0 when switching to a fresh stream
             if (vs.stream_stride[size_t(stream)]) offset = vs.stream_stride[size_t(stream)];
         } else if (kind == 2) {  // STREAMDATA" _sof_src "${_sof_src}")
