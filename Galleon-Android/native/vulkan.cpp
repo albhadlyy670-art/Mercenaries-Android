@@ -3068,6 +3068,18 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     sh.vkey = VertexKey(s, a, sh);
     EnsureVertexShader(s, a, sh);
 
+    // GALLEON-DEBUG-VSH: log vertex layout and texcoord state for the first 32 draws
+    { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 32) {
+        char _dbg[256];
+        int _o = std::snprintf(_dbg, sizeof(_dbg), "vsh: prog=%d regs=%04x buf=%u", sh.prog ? 1 : 0, a.regs, a.buffer_count);
+        for (int _r = 0; _r < 16 && _o < int(sizeof(_dbg)) - 48; _r++) {
+            if (!((a.regs >> _r) & 1)) continue;
+            _o += std::snprintf(_dbg + _o, sizeof(_dbg) - _o, " v%d=%02x/%u/%d", _r,
+                                a.elements[_r].format, a.elements[_r].offset, a.elements[_r].buffer);
+        }
+        LOGR("%s tex0=%x", _dbg, sh.fk.tex[0]);
+    }}
+
     DrawTextures stages;
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
     if (!game::Opt().bloom && GlowComposite(s, stages)) return;
