@@ -896,8 +896,18 @@ HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
             for (auto& [reg, v] : it->second->constants) {
                 if (reg < kVsConstants) g_state.vsc[reg] = v;
             }
+            static std::atomic<int> _vslog{0};
+            if (_vslog.fetch_add(1, std::memory_order_relaxed) < 16) {
+                LOGR("vs: set handle=%08X insts=%zu type=%X decls=%zu", h, it->second->program.size() / 4,
+                     it->second->program_type, it->second->decl.size());
+            }
         } else {
             LOG_FIRST(8, "d3d: SetVertexShader with unknown handle %08X", h);
+        }
+    } else {
+        static std::atomic<int> _vslog2{0};
+        if (_vslog2.fetch_add(1, std::memory_order_relaxed) < 8) {
+            LOGR("vs: set handle=%08X (none/fixed)", h);
         }
     }
     return 0;
