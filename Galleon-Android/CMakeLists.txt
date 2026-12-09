@@ -287,6 +287,33 @@ if(NOT _vfc_src MATCHES "GALLEON-FILE-FIXES-FVF")
     message(STATUS "GALLEON-FILE-FIXES-FVF: patched SDK texture.cpp ParseDeclaration type conversion")
 endif()
 
+# GALLEON-FIX-STREAM-OFFSET: ParseDeclaration resets offset to 0 when a STREAM token switches to
+# a fresh stream (vs.stream_stride[stream] == 0). The game sends STREAM tokens between each
+# STREAMDATA element, switching streams, so every element gets offset 0 — the texcoord (v9)
+# reads position bytes, producing the white-figure defect. Fix: when the new stream has no
+# stride yet (0), keep the current offset instead of resetting. Also log STREAM tokens to
+# confirm the stream-switching hypothesis.
+file(READ ${SDK}/runtime/gpu/texture.cpp _sof_src)
+if(NOT _sof_src MATCHES "GALLEON-FIX-STREAM-OFFSET")
+    string(REPLACE
+"        if (kind == 1) {  // STREAM
+            if (t & (1u << 28)) continue;  // tessellator stream
+            vs.stream_stride[size_t(stream)] = std::max(vs.stream_stride[size_t(stream)], offset);
+            stream = int(t & 15);
+            offset = vs.stream_stride[size_t(stream)];
+        } else if (kind == 2) {  // STREAMDATA"
+"        if (kind == 1) {  // STREAM
+            if (t & (1u << 28)) continue;  // tessellator stream
+            vs.stream_stride[size_t(stream)] = std::max(vs.stream_stride[size_t(stream)], offset);
+            stream = int(t & 15);
+            { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 32) LOGR(\\\"gpu: stream -> %d off %u (stride %u)\\\", stream, offset, vs.stream_stride[size_t(stream)]); }
+            // GALLEON-FIX-STREAM-OFFSET: don't reset offset to 0 when switching to a fresh stream
+            if (vs.stream_stride[size_t(stream)]) offset = vs.stream_stride[size_t(stream)];
+        } else if (kind == 2) {  // STREAMDATA" _sof_src "${_sof_src}")
+    file(WRITE ${SDK}/runtime/gpu/texture.cpp "${_sof_src}")
+    message(STATUS "GALLEON-FIX-STREAM-OFFSET: patched SDK texture.cpp STREAM handler to preserve offset on fresh streams")
+endif()
+
 # GALLEON-DEBUG-LAYOUT: dump the vertex layout (register, stream, offset, type) in CollectRegs
 # to diagnose the white-figure defect (texcoord read from wrong offset)
 file(READ ${SDK}/runtime/gpu/vertex.cpp _vdbg_src)
