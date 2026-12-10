@@ -959,6 +959,10 @@ HLE_FASTCALL(D3DDevice_SetVertexShaderConstantNotInlineFast, 1) {
 }
 
 HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
+    static std::atomic<int> _lvs{0};
+    if (_lvs.fetch_add(1, std::memory_order_relaxed) < 8) {
+        LOGR("lvs: handle=%08X at=%u", a[0], a[1]);
+    }
     LOG_FIRST(4, "d3d: LoadVertexShader %08X at %u is not supported", a[0], a[1]);
     return 0;
 }
