@@ -862,6 +862,11 @@ HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
         vs->program_type = hdr & 0xFFFF;
         uint32_t n = hdr >> 16;
         for (uint32_t i = 0; i < n * 4; i++) vs->program.push_back(R32(func + 4 + i * 4));
+        static std::atomic<int> _cvs{0};
+        if (_cvs.fetch_add(1, std::memory_order_relaxed) < 8) {
+            LOGR("cvs: func=%08X hdr=%08X type=%X n=%u insts=%zu decls=%zu", func, hdr, vs->program_type, n,
+                 vs->program.size() / 4, vs->decl.size());
+        }
     }
     gpu::ParseDeclaration(*vs);
     uint32_t rec = mem::AllocSystem(16, 16);
