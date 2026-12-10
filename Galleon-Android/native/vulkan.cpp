@@ -3115,9 +3115,11 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
             _o += std::snprintf(_tdbg + _o, sizeof(_tdbg) - _o, " s%d=%02x/%dx%d",
                                 _i, stages.guest_fmt[_i], stages.tw[_i], stages.th[_i]);
         }
-        LOGR("%s ff0=%x,%x texgen=%u,%u,%u,%u/%u,%u,%u,%u", _tdbg, pk.ff[0][0], pk.ff[0][1],
+        LOGR("%s ff0=%x,%x texgen=%u,%u,%u,%u/%u,%u,%u,%u tci=%x,%x ttf=%x,%x", _tdbg, pk.ff[0][0], pk.ff[0][1],
              (sh.fk.tex[0] & 3), (sh.fk.tex[0] >> 4) & 7, (sh.fk.tex[0] >> 8) & 7, (sh.fk.tex[0] >> 12) & 7,
-             (sh.fk.tex[1] & 3), (sh.fk.tex[1] >> 4) & 7, (sh.fk.tex[1] >> 8) & 7, (sh.fk.tex[1] >> 12) & 7);
+             (sh.fk.tex[1] & 3), (sh.fk.tex[1] >> 4) & 7, (sh.fk.tex[1] >> 8) & 7, (sh.fk.tex[1] >> 12) & 7,
+             s.tss[0][gpu::kTssTexCoordIndex], s.tss[1][gpu::kTssTexCoordIndex],
+             s.tss[0][gpu::kTssTextureTransformFlags], s.tss[1][gpu::kTssTextureTransformFlags]);
     }}
     if (dbg == 5 || dbg == 11) ReportDraw(s, a, sh, stages, pk);  // RENDER DEBUG: WRITE REPORT
     sh.pkey = Hash(&pk, sizeof(pk));
