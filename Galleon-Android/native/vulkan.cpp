@@ -3081,14 +3081,14 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     }}
 
     DrawTextures stages;
-    // GALLEON-DEBUG-UV: dump all floats in the first 2 vertices to find the real UV
+    // GALLEON-DEBUG-UV: dump assembled vertex floats AND raw guest vertex buffer floats
     if (a.buffer_count > 0 && a.draw_count > 0) {
         static std::atomic<int> _u{0};
         if (_u.fetch_add(1, std::memory_order_relaxed) < 4) {
             const VertexBuffer& vb = a.buffers[0];
             if (vb.src && vb.stride) {
                 const uint8_t* base = vb.src;
-                char _udbg[384];
+                char _udbg[512];
                 int _o = std::snprintf(_udbg, sizeof(_udbg), "vdump: stride=%u draw=%u", vb.stride, a.draw_count);
                 for (int _v = 0; _v < 2 && _o < int(sizeof(_udbg)) - 200; _v++) {
                     _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, " v%d=", _v);
@@ -3096,6 +3096,20 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
                         float _fv;
                         std::memcpy(&_fv, base + size_t(_v) * vb.stride + _f * 4, 4);
                         _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, "%.2f ", _fv);
+                    }
+                }
+                // also dump raw guest vertex buffer data
+                if (s.streams[0].vb) {
+                    const uint8_t* raw = static_cast<const uint8_t*>(HostPtr(mem::VirtualFromPhysical(R32(s.streams[0].vb + kResData))));
+                    uint32_t raw_stride = s.streams[0].stride ? s.streams[0].stride : 36;
+                    _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, " raw=");
+                    for (int _v = 0; _v < 2 && _o < int(sizeof(_udbg)) - 200; _v++) {
+                        _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, " v%d=", _v);
+                        for (uint32_t _f = 0; _f < raw_stride / 4 && _o < int(sizeof(_udbg)) - 20; _f++) {
+                            float _fv;
+                            std::memcpy(&_fv, raw + size_t(_v) * raw_stride + _f * 4, 4);
+                            _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, "%.2f ", _fv);
+                        }
                     }
                 }
                 LOGR("%s", _udbg);
