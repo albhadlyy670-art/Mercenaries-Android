@@ -196,6 +196,19 @@ void SyncDeferred() {
         uint32_t stage = kTextureState + s * kStageStates * 4;
         for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) g_state.tss[s][i] = R32(stage + i * 4);
     }
+    // GALLEON-DEBUG-TSS: dump TSS values from guest memory at D3D8 indices 28-32
+    static std::atomic<int> _td{0};
+    if (_td.fetch_add(1, std::memory_order_relaxed) < 4) {
+        for (int s = 0; s < 2; s++) {
+            uint32_t stage = kTextureState + s * kStageStates * 4;
+            char _dbg[256];
+            int _o = std::snprintf(_dbg, sizeof(_dbg), "tssraw: s%d=", s);
+            for (uint32_t i = 28; i <= 32 && _o < int(sizeof(_dbg)) - 20; i++) {
+                _o += std::snprintf(_dbg + _o, sizeof(_dbg) - _o, " i%u=%x", i, R32(stage + i * 4));
+            }
+            LOGR("%s", _dbg);
+        }
+    }
 }
 
 float ZScale(const gpu::Surface& zs) {
