@@ -3081,40 +3081,37 @@ void VulkanBackend::Draw(const State& in, uint32_t prim, uint32_t start, uint32_
     }}
 
     DrawTextures stages;
-    // GALLEON-DEBUG-UV: dump assembled vertex floats AND raw guest vertex buffer floats
+    // GALLEON-DEBUG-UV: dump ALL assembled vertex buffers + VS handle + element map
     if (a.buffer_count > 0 && a.draw_count > 0) {
         static std::atomic<int> _u{0};
-        if (_u.fetch_add(1, std::memory_order_relaxed) < 4) {
-            const VertexBuffer& vb = a.buffers[0];
-            if (vb.src && vb.stride) {
-                const uint8_t* base = vb.src;
-                char _udbg[512];
-                int _o = std::snprintf(_udbg, sizeof(_udbg), "vdump: stride=%u draw=%u", vb.stride, a.draw_count);
-                for (int _v = 0; _v < 2 && _o < int(sizeof(_udbg)) - 200; _v++) {
+        int _n = _u.fetch_add(1, std::memory_order_relaxed);
+        if (_n < 8) {
+            char _udbg[2048];
+            int _o = std::snprintf(_udbg, sizeof(_udbg), "vdump: vs=%08X nregs=%u nbuf=%u draw=%u",
+                                   (unsigned)s.vs_handle, a.regs, a.buffer_count, a.draw_count);
+            // dump element mapping: reg -> buffer/offset/format
+            for (int _r = 0; _r < 16 && _o < int(sizeof(_udbg)) - 80; _r++) {
+                if (!((a.regs >> _r) & 1)) continue;
+                const auto& _e = a.elements[size_t(_r)];
+                _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, " r%d=buf%u/off%u",
+                                    _r, (unsigned)_e.buffer, (unsigned)_e.offset);
+            }
+            // dump first 2 vertices of each buffer
+            for (uint32_t _bi = 0; _bi < a.buffer_count && _o < int(sizeof(_udbg)) - 200; _bi++) {
+                const VertexBuffer& vb = a.buffers[_bi];
+                if (!vb.src || !vb.stride) continue;
+                _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, " b%u(st%u,s=%u)=",
+                                    _bi, _bi, (unsigned)vb.stride);
+                for (int _v = 0; _v < 2 && _o < int(sizeof(_udbg)) - 40; _v++) {
                     _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, " v%d=", _v);
                     for (uint32_t _f = 0; _f < vb.stride / 4 && _o < int(sizeof(_udbg)) - 20; _f++) {
                         float _fv;
-                        std::memcpy(&_fv, base + size_t(_v) * vb.stride + _f * 4, 4);
+                        std::memcpy(&_fv, vb.src + size_t(_v) * vb.stride + _f * 4, 4);
                         _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, "%.2f ", _fv);
                     }
                 }
-                // also dump raw guest vertex buffer data
-                if (s.streams[0].vb) {
-                    uint32_t data_ptr = kernel::R32(s.streams[0].vb + 4);  // kResData = 4
-                    const uint8_t* raw = static_cast<const uint8_t*>(kernel::HostPtr(mem::VirtualFromPhysical(data_ptr)));
-                    uint32_t raw_stride = s.streams[0].stride ? s.streams[0].stride : 36;
-                    _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, " raw=");
-                    for (int _v = 0; _v < 2 && _o < int(sizeof(_udbg)) - 200; _v++) {
-                        _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, " v%d=", _v);
-                        for (uint32_t _f = 0; _f < raw_stride / 4 && _o < int(sizeof(_udbg)) - 20; _f++) {
-                            float _fv;
-                            std::memcpy(&_fv, raw + size_t(_v) * raw_stride + _f * 4, 4);
-                            _o += std::snprintf(_udbg + _o, sizeof(_udbg) - _o, "%.2f ", _fv);
-                        }
-                    }
-                }
-                LOGR("%s", _udbg);
             }
+            LOGR("%s", _udbg);
         }
     }
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
