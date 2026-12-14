@@ -559,6 +559,39 @@ endif()
 file(WRITE ${_log} "${_log_src}")
 endif()
 
+# GALLEON-DISPATCH-FIX: SIGILL crash fix + diagnostics
+# v1.0.254 crash: SIGILL at insn 0x00000000 in libmain.so during game data loading.
+# Root cause: x86_resume calls dispatch::Find(r.target)(ctx, base) WITHOUT a null
+# check. When guest address 0x17F710 is in X86Continuations but has no mapping in
+# X86FuncMappings (no implementation in generated code, [functions] empty), Find
+# returns nullptr, and nullptr(ctx, base) jumps to a zeroed address -> SIGILL.
+# This happens on the galleon.bin/AnimProject.cfa load path after the file-permission grant.
+# Fix: (1) null-check in x86_resume -> x86_trap with clear message;
+#       (2) log indirect call targets in x86_icall for diagnostics.
+set(_disp ${SDK}/runtime/cpu/dispatch.cpp)
+file(READ ${_disp} _disp_src)
+if(NOT _disp_src MATCHES "GALLEON-DISPATCH-FIX")
+# Fix 1: null-check in x86_resume
+string(REPLACE [[void x86_resume(X86Context& ctx, uint8_t* base, const X86Resume& r) {
+    ctx.esp = r.esp;
+    dispatch::Find(r.target)(ctx, base);
+}]] [[void x86_resume(X86Context& ctx, uint8_t* base, const X86Resume& r) {
+    ctx.esp = r.esp;
+    if (X86Func* f = dispatch::Find(r.target)) { f(ctx, base); return; }
+    LOGE("x86_resume: continuation 0x%08X has no recompiled function (ret=%08X)", r.target, kernel::R32(ctx.esp));  // GALLEON-DISPATCH-FIX
+    x86_trap(ctx, kernel::R32(ctx.esp), "resume to unknown code");
+}]] _disp_src "${_disp_src}")
+# Fix 2: log indirect call targets in x86_icall
+string(REPLACE [[    ctx.last_icall = target;
+    if (target >= g_lo && target < g_hi && g_continuation[target - g_lo]) throw X86Resume{target, ctx.esp};]] [[    ctx.last_icall = target;
+    { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 500) LOGR("icall: target=%08X", target); }  // GALLEON-DISPATCH-FIX
+    if (target >= g_lo && target < g_hi && g_continuation[target - g_lo]) throw X86Resume{target, ctx.esp};]] _disp_src "${_disp_src}")
+    if(NOT _disp_src MATCHES "GALLEON-DISPATCH-FIX")
+        message(FATAL_ERROR "dispatch.cpp could not be patched (unexpected SDK version)")
+    endif()
+    file(WRITE ${_disp} "${_disp_src}")
+endif()
+
 # v1.0.10: recompiled-code fix (GALLEON-RECOMP-FIXES): sub_001B5870 keeps its out-pointer in ebp across the
 # profile-save call chain, but ebp comes back clobbered (0x10), so the final `mov [ebp],eax` writes to guest 0x10
 # and faults (crash-6/7/8, host 0x..00000010). Snapshot arg5 at entry and use the snapshot for both stores.

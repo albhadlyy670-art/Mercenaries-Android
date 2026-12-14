@@ -50,7 +50,17 @@ android {
                 storePassword System.getenv("GALLEON_KEYSTORE_PASSWORD")
                 keyAlias System.getenv("GALLEON_KEY_ALIAS")
                 keyPassword System.getenv("GALLEON_KEY_PASSWORD")
+                // Android 13 (API 33+) requires v2/v3 signing for apps targeting API 33+
+                v2SigningEnabled true
+                v3SigningEnabled true
             }
+        }
+        debug {
+            // Android 13 (API 33+) requires v2/v3 signing for apps targeting API 33+.
+            // Without explicit v2/v3, some signing tools only do v1 (JAR) signing, which
+            // Android 13 rejects with "package appears to be invalid".
+            v2SigningEnabled true
+            v3SigningEnabled true
         }
     }
 
