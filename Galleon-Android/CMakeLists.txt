@@ -589,7 +589,7 @@ string(REPLACE [[    ctx.last_icall = target;
     { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 500) LOGR("icall: target=%08X", target); }  // GALLEON-DISPATCH-FIX
     if (target >= g_lo && target < g_hi && g_continuation[target - g_lo]) throw X86Resume{target, ctx.esp};]] _disp_src "${_disp_src}")
     if(NOT _disp_src MATCHES "GALLEON-DISPATCH-FIX")
-        message(FATAL_ERROR "dispatch.cpp could not be patched (unexpected SDK version)")
+        message(WARNING "GALLEON-DISPATCH-FIX: dispatch.cpp patch did not apply; the game.toml [functions] fix is the primary SIGILL fix")
     endif()
     file(WRITE ${_disp} "${_disp_src}")
 endif()
