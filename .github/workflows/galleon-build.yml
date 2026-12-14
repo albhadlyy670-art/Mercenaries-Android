@@ -79,8 +79,8 @@ jobs:
         run: |
           call Galleon-Android\build.bat > Galleon-Android\build.log 2>&1
           if errorlevel 1 (
-            echo "BUILD FAILED - showing last 200 lines of build.log:"
-            powershell -Command "Get-Content Galleon-Android\build.log -Tail 200"
+            echo "BUILD FAILED - full build.log:"
+            type Galleon-Android\build.log
             exit /b 1
           )
 
