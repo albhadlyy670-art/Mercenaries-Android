@@ -62,8 +62,8 @@ python -I tools\xdvdfs.py "%ISO%" %GAME_XBE% assets\%GAME_XBE% || goto :fail
 
 rem ---------------------------------------------------------------- recompiler
 echo [3/5] Recompiler
-cmake -S tools -B "%TOOLS%" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=%CLANGCL%" "-DCMAKE_CXX_COMPILER=%CLANGCL%" >nul || goto :fail
-cmake --build "%TOOLS%" >nul || goto :fail
+cmake -S tools -B "%TOOLS%" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=%CLANGCL%" "-DCMAKE_CXX_COMPILER=%CLANGCL%" || goto :fail
+cmake --build "%TOOLS%" || goto :fail
 set /p SDK=<"%TOOLS%\sdk_dir.txt"
 set "SDK=%SDK:/=\%"
 findstr /b /l /c:"[symbols]" config\game.toml >nul 2>nul && goto :recompile
@@ -71,7 +71,7 @@ findstr /b /l /c:"[symbols]" config\game.toml >nul 2>nul && goto :recompile
 
 :recompile
 echo [4/5] Recompiling %GAME_XBE% into generated\game
-"%TOOLS%\xbe_recomp.exe" config\game.toml --xdk "%SDK%\xdk" >nul || goto :fail
+"%TOOLS%\xbe_recomp.exe" config\game.toml --xdk "%SDK%\xdk" || goto :fail
 
 rem ---------------------------------------------------------------- Android
 echo [5/5] APK: the game code for arm64, 30 to 90 minutes the first time
