@@ -76,7 +76,20 @@ jobs:
 
       - name: Build
         shell: cmd
-        run: call Galleon-Android\build.bat
+        run: |
+          call Galleon-Android\build.bat > Galleon-Android\build.log 2>&1
+          if errorlevel 1 (
+            echo "BUILD FAILED - uploading log"
+            exit /b 1
+          )
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: build-log
+          path: Galleon-Android/build.log
+          if-no-files-found: ignore
 
       - name: Name the APK
         shell: bash

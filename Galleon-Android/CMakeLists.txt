@@ -568,11 +568,10 @@ endif()
 # This happens on the galleon.bin/AnimProject.cfa load path after the file-permission grant.
 # Fix: (1) null-check in x86_resume -> x86_trap with clear message;
 #       (2) log indirect call targets in x86_icall for diagnostics.
-# NOTE: normalize CRLF->LF first so the string(REPLACE) patterns match on Windows
-# (git core.autocrlf converts the fetched SDK source to CRLF on Windows).
+# NOTE: both this file and the fetched SDK source use the same line endings on
+# Windows (git core.autocrlf), so the [[ ]] patterns match the source directly.
 set(_disp ${SDK}/runtime/cpu/dispatch.cpp)
 file(READ ${_disp} _disp_src)
-string(REPLACE "\r\n" "\n" _disp_src "${_disp_src}")
 if(NOT _disp_src MATCHES "GALLEON-DISPATCH-FIX")
 # Fix 1: null-check in x86_resume
 string(REPLACE [[void x86_resume(X86Context& ctx, uint8_t* base, const X86Resume& r) {
