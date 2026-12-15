@@ -594,6 +594,28 @@ string(REPLACE [[    ctx.last_icall = target;
     file(WRITE ${_disp} "${_disp_src}")
 endif()
 
+# GALLEON-LOWMEM-FIX: commit the low 64 KB guest region (0x00000000..0x00010000)
+# v1.0.262 crash: SIGSEGV at host 0x100000038 (= guest VA 0x38 + the 4 GB guest base
+# mmap'd at 0x100000000) during save game loading. The save function sub_001B5870
+# writes the autosave, then calls a cleanup function (last_icall 00077B00) via
+# `call [edx]` at 001B58FC. That cleanup function dereferences guest VA 0x38
+# (X86_MEM32(0x38)), but the page containing 0x38 sits below kUserLow (0x00010000)
+# and was never committed by EnsureRanges() — it stays PROT_NONE -> SIGSEGV.
+# On the original Xbox the low 64 KB is accessible, so commit it here too.
+set(_mem ${SDK}/runtime/kernel/memory.cpp)
+file(READ ${_mem} _mem_src)
+if(NOT _mem_src MATCHES "GALLEON-LOWMEM-FIX")
+string(REPLACE [[    g_user.Init(kUserLow, kUserHigh - kUserLow);
+    Commit(kKernelDataBase, kKernelDataSize);
+}]] [[    g_user.Init(kUserLow, kUserHigh - kUserLow);
+    Commit(kKernelDataBase, kKernelDataSize);
+    Commit(0, kUserLow);  // GALLEON-LOWMEM-FIX: the game's save cleanup accesses guest VA 0x38; commit the low 64 KB
+}]] _mem_src "${_mem_src}")
+    if(NOT _mem_src MATCHES "GALLEON-LOWMEM-FIX")
+        message(FATAL_ERROR "memory.cpp could not be patched for GALLEON-LOWMEM-FIX (unexpected SDK version)")
+    endif()
+    file(WRITE ${_mem} "${_mem_src}")
+endif()
 # v1.0.10: recompiled-code fix (GALLEON-RECOMP-FIXES): sub_001B5870 keeps its out-pointer in ebp across the
 # profile-save call chain, but ebp comes back clobbered (0x10), so the final `mov [ebp],eax` writes to guest 0x10
 # and faults (crash-6/7/8, host 0x..00000010). Snapshot arg5 at entry and use the snapshot for both stores.
