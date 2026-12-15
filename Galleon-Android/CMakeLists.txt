@@ -594,20 +594,25 @@ string(REPLACE [[    ctx.last_icall = target;
     file(WRITE ${_disp} "${_disp_src}")
 endif()
 
-# GALLEON-LOWMEM-FIX: commit the full user address range (0x00010000..0x7FFE0000)
+# GALLEON-LOWMEM-FIX: commit the entire 4 GB guest address space
 # v1.0.262 crash: SIGSEGV at host 0x100000038 (= guest VA 0x38 + the 4 GB guest base
 # mmap'd at 0x100000000) during save game loading. The save function sub_001B5870
 # writes the autosave, then calls a cleanup function (last_icall 00077B00) via
 # `call [edx]` at 001B58FC. That cleanup function dereferences guest VA 0x38
 # (X86_MEM32(0x38)), but the page containing 0x38 sits below kUserLow (0x00010000)
 # and was never committed by EnsureRanges() — it stays PROT_NONE -> SIGSEGV.
-# v1.0.263 crash: after fixing the low 64 KB, a new SIGSEGV at host 0x1017A0E50
-# (= guest VA 0x17A0E50, 23.6 MB) — still in the user range but never committed.
-# The game's guest memory manager reserves user address space via AllocateVirtual
-# but the emulator only commits specific ranges. On the original Xbox the full
-# user address space is backed by physical memory on demand. Fix: commit the
-# entire user range in EnsureRanges(). With MAP_NORESERVE, mprotect to RW does
-# not allocate physical memory until pages are actually touched (demand paging).
+# v1.0.263 crash: after fixing the low 64 KB + user range, a new SIGSEGV at host
+# 0x1017A0E50 (= guest VA 0x17A0E50, 23.6 MB) — still in the user range but uncommitted.
+# v1.0.264 crash: after fixing the user range, a new SIGSEGV at host 0x1FFFFFE8
+# (= guest VA 0xFFFFFE8, near the top of the 4 GB space) — in the gap above the
+# write-combine physical window (0xF4000000..0x100000000) that was never committed.
+# The game's guest memory manager accesses arbitrary 32-bit addresses. On the
+# original Xbox, all 4 GB of address space is mapped. The emulator must commit
+# the full address space to match. Commit(0, 0xFFFFFFFFu) covers the entire
+# 4 GB (end rounds up to 0x100000000). InPhysical() skips the two physical
+# windows (contiguous at 0x80000000, write-combine at 0xF0000000). With
+# MAP_NORESERVE, mprotect to RW does not allocate physical memory until pages
+# are touched (demand paging).
 set(_mem ${SDK}/runtime/kernel/memory.cpp)
 file(READ ${_mem} _mem_src)
 if(NOT _mem_src MATCHES "GALLEON-LOWMEM-FIX")
@@ -615,8 +620,7 @@ string(REPLACE [[    g_user.Init(kUserLow, kUserHigh - kUserLow);
     Commit(kKernelDataBase, kKernelDataSize);
 }]] [[    g_user.Init(kUserLow, kUserHigh - kUserLow);
     Commit(kKernelDataBase, kKernelDataSize);
-    Commit(0, kUserLow);        // GALLEON-LOWMEM-FIX: low 64 KB (save cleanup accesses guest VA 0x38)
-    Commit(kUserLow, kUserHigh - kUserLow);  // GALLEON-LOWMEM-FIX: full user range (game accesses uncommitted user VAs)
+    Commit(0, 0xFFFFFFFFu);  // GALLEON-LOWMEM-FIX: commit entire 4 GB guest space (end rounds up to 0x100000000; InPhysical skips the two physical windows; demand-paged)
 }]] _mem_src "${_mem_src}")
     if(NOT _mem_src MATCHES "GALLEON-LOWMEM-FIX")
         message(FATAL_ERROR "memory.cpp could not be patched for GALLEON-LOWMEM-FIX (unexpected SDK version)")
