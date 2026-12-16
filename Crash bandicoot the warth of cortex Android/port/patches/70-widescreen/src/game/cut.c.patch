@@ -1,0 +1,12 @@
+--- a/src/game/cut.c
++++ b/src/game/cut.c
+@@ -357,7 +357,8 @@ void AppCutSceneCharacterRender(struct instNUGCUTSCENE_s *icutscene, struct NUGC
+     s32 j;
+ 
+     obj = icutchar->data;
+-    NuGCutCharAnimProcess(cutchar, current_frame, &mtx, &is_visible, 0, 0, 0);
++    NuGCutCharAnimProcess(cutchar, NW_WIDE(current_frame, nw_wide_cut_frame(icutscene, cutchar, current_frame)),
++                          &mtx, &is_visible, 0, 0, 0);
+     if (icutscene->flags & NUGCUTSCENE_MATRIXSET) {
+         NuMtxMul(&mtx, &mtx, &icutscene->mtx);
+     }

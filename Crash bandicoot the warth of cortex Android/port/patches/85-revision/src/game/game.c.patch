@@ -1,0 +1,608 @@
+--- a/src/game/game.c
++++ b/src/game/game.c
+@@ -553,6 +553,10 @@ void HubSelect(struct creature_s *c) {
+             (newx - p1->x) * (oldz - p1->z) + (newz - p1->z) * (p1->x - oldx) >= 0.0f) {
+             if (Game.hub[i].flags & 1) {
+                 Hub = i;
++                if (NW_REV(0, 1) && i == 0 && !(Game.cutbits & 1)) {
++                    NewCut(0);
++                    new_mode = 1;
++                }
+                 return;
+             }
+             c->obj.pos.x = c->obj.oldpos.x;
+@@ -679,7 +683,7 @@ inline void ResetTempCharacter2(s32 character, s32 action) {
+ void ResetGame(void) {
+     s32 i;
+ 
+-    memset(&Cursor, 0, 0x78);
++    memset(&Cursor, 0, sizeof(Cursor));
+     for (i = 0; i < 0x2c; i++) {
+         if (0x3de < LData[i].farclip - 10U) {
+             LData[i].farclip = 1000;
+@@ -886,6 +890,13 @@ char *MakeEditText(char *txt) {
+     return edit_txt;
+ }
+ 
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++extern s32 mask_panel_wait;
++extern s32 gameover_continue;
++s32 cortex_gameover_ready = 0;
++#endif
++extern s32 NuSoundKeyStatus(s32 ch);
++
+ void NewMenu(struct cursor_s *cur, s32 menu, s32 y, s32 level) {
+     s32 lock;
+ 
+@@ -897,7 +908,7 @@ void NewMenu(struct cursor_s *cur, s32 menu, s32 y, s32 level) {
+     if (menu != cur->new_menu || cur->wait_hack == 0) {
+         switch (menu) {
+         case -1:
+-            if (cur->menu == 0x13 || cur->menu == 0x16) {
++            if (cur->menu == 0x13 || cur->menu == NW_REV(0x16, 0x16)) {
+                 cur->wait = 0x32;
+             }
+             break;
+@@ -931,6 +942,13 @@ void NewMenu(struct cursor_s *cur, s32 menu, s32 y, s32 level) {
+         case 31:
+             lock = 0x96;
+             break;
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++        case 18:
++            if (NW_REV(0, 1)) {
++                cortex_gameover_ready = 0;
++            }
++            break;
++#endif
+         }
+     }
+     if (cur->wait != 0) {
+@@ -1066,6 +1084,11 @@ void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad) {
+         } else if (new_level != -1) {
+             return;
+         }
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++        if (NW_REV(0, 1) && cursor->menu == 18 && cortex_gameover_ready != 1) {
++            return;
++        }
++#endif
+     }
+     sfx = -1;
+     if (cursor->button_lock != 0) {
+@@ -1125,6 +1148,11 @@ void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad) {
+     if (cursor->y != old) {
+         sfx = 0x18;
+         cursor->item_frame = 0;
++        if (NW_REV(0, 1)) {
++            CONFIRM = 0;
++            TRIANGLE = 0;
++            CROSS = 0;
++        }
+     }
+     old = cursor->x;
+     x_count = cursor->x_max - cursor->x_min + 1;
+@@ -1148,6 +1176,11 @@ void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad) {
+     if (cursor->x != old) {
+         sfx = 0x18;
+         cursor->item_frame = 0;
++        if (NW_REV(0, 1)) {
++            CONFIRM = 0;
++            TRIANGLE = 0;
++            CROSS = 0;
++        }
+     }
+     if (CROSS != 0 || TRIANGLE != 0) {
+         cursor->item_frame = 0;
+@@ -1213,7 +1246,7 @@ void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad) {
+                 NewMenu(cursor, 5, -1, -1);
+                 sfx = 0x36;
+             } else if (y == 2) {
+-                NewMenu(cursor, 6, -1, -1);
++                NewMenu(cursor, 6, NW_REV(-1, 0), -1);
+                 sfx = 0x36;
+             } else if (LANGUAGEOPTION != 0 && y == 3) {
+                 NewMenu(cursor, 7, Game.language, -1);
+@@ -1227,6 +1260,9 @@ void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad) {
+                 Game.screen_y = temp_screen_y;
+                 NewMenu(cursor, 3, -1, -1);
+                 sfx = 0x36;
++                if (NW_REV(0, 1)) {
++                    pausebuzz = 0;
++                }
+             }
+         } else if (TRIANGLE != 0) {
+             NewMenu(cursor, 3, -1, -1);
+@@ -1602,7 +1638,9 @@ void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad) {
+                 break;
+             case 1:
+                 NuStrCpy(Game.name, "CRASH   ");
+-                Game.cutbits |= 1;
++                if (NW_REV(1, 0)) {
++                    Game.cutbits |= 1;
++                }
+                 new_level = 0x25;
+                 force_menu = 0x14;
+                 sfx = 0x36;
+@@ -1714,12 +1752,22 @@ void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad) {
+                 if (i == -1 || CModel[i].anmdata[tempanim_nextaction] == NULL) {
+                     Game.lives = 4;
+                     new_level = 0x25;
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++                    if (NW_REV(0, 1)) {
++                        gameover_continue = 1;
++                    }
++#endif
+                 } else {
+                     gamesfx_channel = 4;
+                     GameSfx(cortex_gameover_tab[cortex_gameover_i][1], NULL);
+                     tempanim_waitaudio = 1;
+                 }
+                 sfx = 0x36;
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++                if (NW_REV(0, 1)) {
++                    cortex_gameover_ready = 2;
++                }
++#endif
+                 break;
+             case 1:
+                 cortex_gameover_i = cortex_quit_i;
+@@ -1737,6 +1785,11 @@ void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad) {
+                     tempanim_waitaudio = 1;
+                 }
+                 sfx = 0x3C;
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++                if (NW_REV(0, 1)) {
++                    cortex_gameover_ready = 2;
++                }
++#endif
+                 break;
+             }
+         }
+@@ -1825,6 +1878,9 @@ void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad) {
+                 player->obj.hdg = 0x8000;
+                 if (pos_START != NULL) {
+                     player->obj.pos = *pos_START;
++                    if (NW_REV(0, 1)) {
++                        player->obj.shadow = NewShadowMaskPlat(&player->obj.pos, 0.0f, -1);
++                    }
+                 }
+                 break;
+             }
+@@ -1885,6 +1941,9 @@ void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad) {
+             player->obj.hdg = 0x8000;
+             if (pos_START != NULL) {
+                 player->obj.pos = *pos_START;
++                if (NW_REV(0, 1)) {
++                    player->obj.shadow = NewShadowMaskPlat(&player->obj.pos, 0.0f, -1);
++                }
+             }
+         }
+         break;
+@@ -2030,19 +2089,31 @@ void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad) {
+         }
+         break;
+     case 33:
+-        if (TRIANGLE != 0) {
++        if (NW_REV(TRIANGLE, CONFIRM) != 0) {
+             sfx = 0x36;
+             NuSoundStopStream(4);
+             NewMenu(cursor, -1, -1, -1);
+         } else if (player->obj.mask != NULL &&
+-                   ((player->obj.mask->anim.flags & 1) != 0 || player->obj.mask->active >= 3)) {
++                   ((player->obj.mask->anim.flags & 1) != 0 ||
++                    (NW_REV(0, 1) && ((player->obj.mask->sfx != -1 && player->obj.mask->hold == 0 &&
++                                       NuSoundKeyStatus(4) != 1) ||
++                                      cursor->item_frame >= NW_HZ(1500, 1800))) ||
++                    player->obj.mask->active >= 3)) {
+             NewMenu(cursor, -1, -1, -1);
+         }
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++        if (NW_REV(0, 1) && cursor->menu != 33) {
++            mask_panel_wait = NW_HZ(25, 30);
++        }
++#endif
+         break;
+     }
+     if (sfx != -1) {
+         GameSfx(sfx, NULL);
+     }
++    if (NW_REV(0, 1) && (cursor->menu != 4 || cursor->y != 0)) {
++        pausebuzz = 0;
++    }
+ }
+ 
+ extern char *tCANCEL[];
+@@ -2127,10 +2198,12 @@ void DrawNameInputTable(struct cursor_s *cursor, float x0, float y0) {
+     }
+     if (cutmovie == -1) {
+         if (cursor->menu == 2) {
+-            DrawPanel3DObject(0x81, x0, y0, 1.0f, 0.11875f, 0.125f, 0.125f, 0xC000, 0,
+-                              0, ObjTab[129].obj.scene, ObjTab[129].obj.special, 0);
+-            DrawPanel3DObject(0x81, 0.0f, 0.5f, 1.0f, 0.2f, 0.125f, 0.06f, 0xC000, 0, 0,
+-                              ObjTab[129].obj.scene, ObjTab[129].obj.special, 0);
++            if (NW_REV(1, 0)) {
++                DrawPanel3DObject(0x81, x0, y0, 1.0f, 0.11875f, 0.125f, 0.125f, 0xC000, 0,
++                                  0, ObjTab[129].obj.scene, ObjTab[129].obj.special, 0);
++                DrawPanel3DObject(0x81, 0.0f, 0.5f, 1.0f, 0.2f, 0.125f, 0.06f, 0xC000, 0, 0,
++                                  ObjTab[129].obj.scene, ObjTab[129].obj.special, 0);
++            }
+         } else {
+             DrawPanel3DObject(0x81, x0, y0, 1.0f, 0.11875f, 0.125f, 0.11875f, 0xC000,
+                               0, 0, ObjTab[129].obj.scene, ObjTab[129].obj.special, 0);
+@@ -2443,16 +2516,38 @@ void DrawMenu(struct cursor_s *cursor, s32 paused) {
+         x = PANELMENUX;
+         y = -0.5f - dy;
+         if (Game.language == 'c') {
+-            sprintf(tbuf, "%s:   %i", tHORIZONTAL[Game.language], temp_screen_x);
+-            AddSpacesIntoText(tbuf, 6);
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++            if (NW_REV(0, 1)) {
++                char num[32];
++
++                sprintf(num, "%i", temp_screen_x);
++                AddSpacesIntoText(num, 1);
++                sprintf(tbuf, "%s:   %s", tHORIZONTAL[Game.language], num);
++            } else
++#endif
++            {
++                sprintf(tbuf, "%s:   %i", tHORIZONTAL[Game.language], temp_screen_x);
++                AddSpacesIntoText(tbuf, 6);
++            }
+         } else {
+             sprintf(tbuf, "%s: %i", tHORIZONTAL[Game.language], temp_screen_x);
+         }
+         dme_sx = f;
+         DrawMenuEntry(cursor, tbuf, &x, &y, &i);
+         if (Game.language == 'c') {
+-            sprintf(tbuf, "%s:   %i", tVERTICAL[Game.language], temp_screen_y);
+-            AddSpacesIntoText(tbuf, 6);
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++            if (NW_REV(0, 1)) {
++                char num[32];
++
++                sprintf(num, "%i", temp_screen_y);
++                AddSpacesIntoText(num, 1);
++                sprintf(tbuf, "%s:   %s", tVERTICAL[Game.language], num);
++            } else
++#endif
++            {
++                sprintf(tbuf, "%s:   %i", tVERTICAL[Game.language], temp_screen_y);
++                AddSpacesIntoText(tbuf, 6);
++            }
+         } else {
+             sprintf(tbuf, "%s: %i", tVERTICAL[Game.language], temp_screen_y);
+         }
+@@ -2641,6 +2736,11 @@ void DrawMenu(struct cursor_s *cursor, s32 paused) {
+         if (new_level != -1) {
+             break;
+         }
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++        if (NW_REV(0, 1) && cortex_gameover_ready != 1) {
++            break;
++        }
++#endif
+         if (TempAnim.newaction == 0x22 && fadeval == 0) {
+             x = 0.5f;
+             y = 0.5f - dy;
+@@ -3033,6 +3133,18 @@ inline void ResetGemPath(void) {
+     }
+ }
+ 
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++static u8 level_bytes[13];
++
++static inline void ResetLevelBytes(void) {
++    s32 i;
++
++    for (i = 12; i >= 0; i--) {
++        level_bytes[i] = 0;
++    }
++}
++#endif
++
+ void InitLevel(void) {
+     s32 menu;
+     s32 y;
+@@ -3259,6 +3371,11 @@ void InitLevel(void) {
+     if ((LBIT & 0x3e00000) != 0) {
+         Mask.active = 0;
+     }
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++    if (NW_REV(0, 1)) {
++        ResetLevelBytes();
++    }
++#endif
+ }
+ 
+ void UpdateLevel(void) {
+@@ -3701,6 +3818,9 @@ s32 NearestSplinePoint(struct nuvec_s *pos, struct nugspline_s *spl) {
+     s32 d;
+     s32 d0;
+ 
++    if (NW_REV(0, 1)) {
++        d0 = 1000000;
++    }
+     index = -1;
+     if (spl != NULL) {
+         for (i = 0; i < spl->len; i++) {
+@@ -3883,6 +4003,10 @@ inline float DistanceToLine(struct nuvec_s *pos, struct nuvec_s *p0,
+      * both table indices. Inlining it lets gcc fold the inner mask away and
+      * emit the +0x4000 before the andi. */
+     ang = -NuAtan2D(p1->x - p0->x, p1->z - p0->z);
++    if (NW_REV(0, 1)) {
++        return NuFabs((pos->x - p0->x) * NuTrigTable[(u16)(ang + 0x4000)] +
++                      (pos->z - p0->z) * NuTrigTable[ang]);
++    }
+     /* soft-double: the float expression is promoted, then |d| is taken with
+      * dpcmp/dpsub (retail inlines NuFabs's double form). */
+     d = (pos->x - p0->x) * NuTrigTable[(u16)(ang + 0x4000)] +
+@@ -4919,6 +5043,9 @@ void GameTiming(void) {
+                 }
+             } else if (player->obj.finished == 0 && FlyingLevelExtro == 0) {
+                 UpdateTimer(&TimeTrialTimer);
++                if (NW_REV(0, 1) && TimeTrialTimer.itime > 179997) {
++                    TimeTrialTimer.itime = 179997;
++                }
+             }
+             timetrial_frame++;
+         }
+@@ -4944,6 +5071,11 @@ void GameTiming(void) {
+             flash = (finish_frame % 50 > 36) ? 0 : player->obj.finished;
+         }
+         tt_flash = flash;
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++        if (NW_REV(0, 1) && mask_panel_wait != 0) {
++            mask_panel_wait--;
++        }
++#endif
+     }
+     UpdateTimer(&MenuTimer);
+     UpdateTimer(&GlobalTimer);
+@@ -5090,6 +5222,9 @@ void JonProbe(void) {
+         probedpos = in_finish_pos;
+     }
+     oldpos = probepos;
++    if (NW_REV(0, 1)) {
++        charging = 0;
++    }
+     if (probeon == 0) {
+         return;
+     }
+@@ -5874,6 +6009,11 @@ void UpdateTempCharacter(void) {
+                         } else {
+                             new_level = 0x25;
+                         }
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++                        if (NW_REV(0, 1)) {
++                            gameover_continue = 1;
++                        }
++#endif
+                     } else if (cortex_gameover_i < 7) {
+                         if (TESTCORTEXVOICES != 0) {
+                             new_level = Level;
+@@ -5884,6 +6024,11 @@ void UpdateTempCharacter(void) {
+                 }
+             }
+             if ((TempAnim.flags & 1) != 0) {
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++                if (NW_REV(0, 1) && TempAnim.oldaction == 0x73) {
++                    cortex_gameover_ready = 1;
++                }
++#endif
+                 TempAnim.flags = 0;
+                 TempAnim.newaction = 0x22;
+             }
+@@ -6114,6 +6259,21 @@ found:
+ 
+ extern void AddWarpDebris(struct obj_s *obj, struct nuvec_s *pos);
+ 
++#if defined(NW_HOST) || defined(NW_REV_LATEST)
++static inline s32 AwardActive(void) {
++    struct award_s *award;
++    s32 i;
++
++    award = Award;
++    for (i = 0; i < 3; i++, award++) {
++        if (award->time < 1.0f) {
++            return 1;
++        }
++    }
++    return 0;
++}
++#endif
++
+ void HubLevelSelect(struct obj_s *obj, s32 hub) {
+     struct nuvec_s pos;
+     struct nuvec_s d;
+@@ -6159,9 +6319,12 @@ void HubLevelSelect(struct obj_s *obj, s32 hub) {
+     if (i_spl == -1 || SplTab[i_spl].spl == NULL || Game.hub[hub].flags == 0) {
+         goto text;
+     }
+-    range = 4.0f;
++    range = NW_REV(4.0f, 1.8f * 1.8f);
+     if (hub == 5) {
+-        range = 16.0f;
++        range = NW_REV(16.0f, 2.5f * 2.5f);
++    }
++    if (NW_REV(0, 1)) {
++        best = 1000000.0f;
+     }
+     for (i = 0; i < 6; i++) {
+         if (hub == 5 && i == hub) {
+@@ -6184,8 +6347,9 @@ void HubLevelSelect(struct obj_s *obj, s32 hub) {
+         HubLevel_available = 1;
+     }
+     /* level[-1] off a hub: the previous hub's sfx high byte, before hub 0 the padding after cortex_gameover_tab. */
+-    level = NW_RETAIL(HData[hub].level[HubLevel],
+-                      HubLevel >= 0 ? HData[hub].level[HubLevel] : hub > 0 ? ((s8 *)&HData[hub])[-1] : 0);
++    level = NW_REV(NW_RETAIL(HData[hub].level[HubLevel],
++                             HubLevel >= 0 ? HData[hub].level[HubLevel] : hub > 0 ? ((s8 *)&HData[hub])[-1] : 0),
++                   HubLevel != -1 ? HData[hub].level[HubLevel] : -1);
+     if (HubLevel != -1) {
+         if (Level == 0x25 && tumble_time < tumble_duration && last_hub != -1) {
+             in_finish_range = 0;
+@@ -6202,11 +6366,13 @@ void HubLevelSelect(struct obj_s *obj, s32 hub) {
+             d.y = obj->pos.y + (obj->bot + obj->top) * obj->SCALE * 0.5f - pos.y;
+             d.z = obj->pos.z - pos.z;
+             if (d.x * d.x + d.z * d.z < FINISHRADIUSHUB * FINISHRADIUSHUB) {
+-                dy = d.y;
+-                if (dy < 0.0) {
+-                    dy = 0.0 - dy;
++                if (NW_REV(1, 0)) {
++                    dy = d.y;
++                    if (dy < 0.0) {
++                        dy = 0.0 - dy;
++                    }
+                 }
+-                if (dy < 5.0) {
++                if (NW_REV(dy < 5.0, NuFabs(d.y) < 5.0f)) {
+                     in_finish_pos = *p0;
+                     if (HubLevel_available != 0) {
+                         in_finish_range++;
+@@ -6265,7 +6431,7 @@ text:
+             hubleveltext_level = level;
+         }
+         if (hubleveltext_level != -1 && level == hubleveltext_level &&
+-            tumble_time == tumble_duration) {
++            tumble_time == tumble_duration && NW_REV(1, !AwardActive())) {
+             best = 0.333f;
+         }
+     }
+@@ -7126,6 +7292,10 @@ void InitVehicleToggles(void) {
+         vt->iALONG = TempRPos.iALONG;
+         vt->fALONG = TempRPos.fALONG;
+         vt->yrot = TempRPos.angle;
++        if (NW_REV(0, 1)) {
++            vt->zrot = 0;
++            vt->xrot = 0;
++        }
+         if (vt->type != 0 || (LBIT & 0x10080010) == 0) {
+             y = NewShadowMask(&vt->pos, 0.0f, -1);
+             if (y != 2000000.0f) {
+@@ -7479,7 +7649,8 @@ void DrawNextVehicle(s32 render) {
+         if ((vtog_time < vtog_duration && vtog_blend != 0 && vt == pVTog) ||
+             (best_cRPos != NULL && VEHICLECONTROL != 1 && vt->pTRIGGER != NULL &&
+              FurtherALONG(vt->iRAIL, vt->iALONG, vt->fALONG, best_cRPos->iRAIL,
+-                          best_cRPos->iALONG, best_cRPos->fALONG))) {
++                          best_cRPos->iALONG, best_cRPos->fALONG)) ||
++            (NW_REV(0, 1) && Level == 8 && (Bonus == 1 || Bonus == 3))) {
+             if (vt->type != 0) {
+                 return;
+             }
+@@ -7651,7 +7822,9 @@ void UpdateScreenWumpas(void) {
+                     v[0].y = anew->pos.y + GameCam[0].vX.y * 0.1f;
+                     v[0].z = anew->pos.z + GameCam[0].vX.z * 0.1f;
+                     NuCameraTransformScreenClip(&v[1], v, 1, 0);
+-                    anew->scale = NW_WIDE_SCALE(fabs(anew->screen.x - v[1].x), nw_wide.k) * 3.6363637f;
++                    anew->scale = NW_WIDE_SCALE(NW_REV(fabs(anew->screen.x - v[1].x),
++                                                       NuFabs(anew->screen.x - v[1].x)),
++                                                nw_wide.k) * 3.6363637f;
+                     NW_WIDE_ONLY(anew->screen.x *= nw_wide.k;)
+                 }
+                 scr = &WScr[i_screenwumpa];
+@@ -8000,6 +8173,9 @@ void UpdateMask(MaskInfo *mask, struct obj_s *obj) {
+     dz = obj->pos.z - mask->pos.z;
+     dist = NuFsqrt(dx * dx + dz * dz);
+     if (Cursor.menu == 0x21) {
++        if (NW_REV(0, 1)) {
++            target = mask->yrot;
++        }
+         mask->newpos.x = GameCam[0].pos.x + GameCam[0].vZ.x + GameCam[0].vX.x * 0.25f;
+         mask->newpos.y = GameCam[0].pos.y + GameCam[0].vZ.y + GameCam[0].vX.y * 0.25f;
+         mask->newpos.z = GameCam[0].pos.z + GameCam[0].vZ.z + GameCam[0].vX.z * 0.25f;
+@@ -8198,6 +8374,9 @@ void AddKaboom(s32 type, struct nuvec_s *pos, float t) {
+ 
+     k = &Kaboom[i_kaboom];
+     sfx = -1;
++    if (NW_REV(0, 1)) {
++        rate = 3.0f;
++    }
+     k->time = 0.0f;
+     k->type = type;
+     k->pos = *pos;
+@@ -8359,6 +8538,9 @@ void UpdateKabooms(void) {
+                 if (obj == NULL || obj->dead != 0 || obj->invisible != 0) {
+                     continue;
+                 }
++                if (NW_REV(0, 1) && obj->character == 0xB1) {
++                    continue;
++                }
+                 if ((obj->flags & 1) != 0 && (k->type & 0x18C) != 0) {
+                     continue;
+                 }
+@@ -8680,6 +8862,9 @@ void CheckFinish(struct obj_s *obj) {
+         if ((LBIT & 0x3E00000) != 0) {
+             Game.level[Level].flags |= 0x800;
+         } else if (TimeTrial != 0) {
++            if (NW_REV(0, 1)) {
++                TimeTrialWait = 0;
++            }
+             if (obj->finished == 1) {
+                 NewLevelTime(TimeTrialTimer.itime);
+                 if (TimeTrialTimer.itime < LDATA->time[2]) {
+@@ -8861,6 +9046,9 @@ void GemPathTransporter(struct creature_s *plr) {
+         return;
+     }
+     state = GemPath;
++    if (NW_REV(0, 1)) {
++        cyl = NULL;
++    }
+     switch (state) {
+     case 0:
+         if (gempath_begun == 0) {
+@@ -8939,7 +9127,10 @@ void GemPathTransporter(struct creature_s *plr) {
+         move = 1;
+         break;
+     }
+-    if (move != 0) {
++    if (move != 0 && NW_REV(1, cyl != NULL)) {
++        if (NW_REV(0, 1)) {
++            plr->jump = 0;
++        }
+         plr->obj.mom.y = 0.0f;
+         cyl->oldpos = cyl->pos;
+         t = gempath_time / gempath_duration;
+@@ -9004,6 +9195,9 @@ void DeathTransporter(struct creature_s *plr) {
+         return;
+     }
+     state = Death;
++    if (NW_REV(0, 1)) {
++        cyl = NULL;
++    }
+     switch (state) {
+     case 0:
+         if (death_begun == 0) {
+@@ -9087,7 +9281,10 @@ void DeathTransporter(struct creature_s *plr) {
+         move = 1;
+         break;
+     }
+-    if (move != 0) {
++    if (move != 0 && NW_REV(1, cyl != NULL)) {
++        if (NW_REV(0, 1)) {
++            plr->jump = 0;
++        }
+         plr->obj.mom.y = 0.0f;
+         cyl->oldpos = cyl->pos;
+         t = death_time / death_duration;
+@@ -9144,6 +9341,9 @@ void BonusTransporter(struct creature_s *plr) {
+     if (ObjTab[4].obj.special == NULL) {
+         return;
+     }
++    if (NW_REV(0, 1)) {
++        cyl = NULL;
++    }
+     switch (Bonus) {
+     case 0:
+         StartTransporter(&bonus_obj[0], (struct nuvec_s *)rail->pINPLAT->pts);
+@@ -9260,7 +9460,10 @@ void BonusTransporter(struct creature_s *plr) {
+         ObjectCylinderCollision(&plr->obj, &bonus_obj[1], 0, 1.0f);
+         break;
+     }
+-    if (move != 0) {
++    if (move != 0 && NW_REV(1, cyl != NULL)) {
++        if (NW_REV(0, 1)) {
++            plr->jump = 0;
++        }
+         plr->obj.mom.y = 0.0f;
+         cyl->oldpos = cyl->pos;
+         PointAlongSpline(bonus_pPLAT,

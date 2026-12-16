@@ -1,0 +1,237 @@
+{
+  // Needs cmake, ctest, ninja and clang on the PATH (see README "Building"). On Windows, the default MSYS2
+  // CLANG64 folder is added in front of the PATH.
+  "version": "2.0.0",
+  "windows": {
+    "options": {
+      "env": { "PATH": "C:\\msys64\\clang64\\bin;${env:PATH}" }
+    }
+  },
+  "tasks": [
+    // ---- Build -------------------------------------------------------------------------------------------
+    {
+      "label": "Build (release)",
+      "detail": "Compile the optimized exe into build/release",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "--preset", "release"],
+      "dependsOn": "Configure (release, if needed)",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": { "base": "$gcc", "fileLocation": ["autoDetect", "${workspaceFolder}/build/release"] }
+    },
+    {
+      "label": "Build (debug)",
+      "detail": "Compile with debug info into build/debug",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "--preset", "debug"],
+      "dependsOn": "Configure (debug, if needed)",
+      "group": "build",
+      "problemMatcher": { "base": "$gcc", "fileLocation": ["autoDetect", "${workspaceFolder}/build/debug"] }
+    },
+    {
+      "label": "Configure (fresh)",
+      "detail": "Reconfigure build/release from scratch",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--preset", "release", "--fresh"],
+      "problemMatcher": []
+    },
+
+    // ---- Run ---------------------------------------------------------------------------------------------
+    {
+      "label": "Run",
+      "detail": "Build, then open the launcher (the setup wizard until a disc is imported)",
+      "type": "process",
+      "command": "${workspaceFolder}/build/release/NuWorld",
+      "windows": { "command": "${workspaceFolder}/build/release/NuWorld.exe" },
+      "dependsOn": "Build (release)",
+      "problemMatcher": []
+    },
+    {
+      "label": "Boot game",
+      "detail": "Build, then boot the game in a window",
+      "type": "process",
+      "command": "${workspaceFolder}/build/release/NuWorld",
+      "windows": { "command": "${workspaceFolder}/build/release/NuWorld.exe" },
+      "args": ["--boot"],
+      "dependsOn": "Build (release)",
+      "problemMatcher": []
+    },
+    {
+      "label": "View scene",
+      "detail": "Build, then have the decomp load and draw one scene under the fly camera",
+      "type": "process",
+      "command": "${workspaceFolder}/build/release/NuWorld",
+      "windows": { "command": "${workspaceFolder}/build/release/NuWorld.exe" },
+      "args": ["--scene", "${input:scene}"],
+      "dependsOn": "Build (release)",
+      "problemMatcher": []
+    },
+    {
+      "label": "Run setup wizard",
+      "detail": "Build, then open the disc import wizard",
+      "type": "process",
+      "command": "${workspaceFolder}/build/release/NuWorld",
+      "windows": { "command": "${workspaceFolder}/build/release/NuWorld.exe" },
+      "args": ["--setup"],
+      "dependsOn": "Build (release)",
+      "problemMatcher": []
+    },
+    {
+      "label": "Run first-time setup",
+      "detail": "Build, then start with an empty scratch data folder",
+      "type": "process",
+      "command": "${workspaceFolder}/build/release/NuWorld",
+      "windows": { "command": "${workspaceFolder}/build/release/NuWorld.exe" },
+      "args": ["--data-dir", "${workspaceFolder}/build/scratch-data"],
+      "dependsOn": ["Build (release)", "Clear scratch data"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      "label": "Verify disc",
+      "detail": "Re-check the imported disc files against the SHA-256 list",
+      "type": "process",
+      "command": "${workspaceFolder}/build/release/NuWorld",
+      "windows": { "command": "${workspaceFolder}/build/release/NuWorld.exe" },
+      "args": ["--verify"],
+      "dependsOn": "Build (release)",
+      "problemMatcher": []
+    },
+
+    // ---- Test --------------------------------------------------------------------------------------------
+    {
+      "label": "Test",
+      "detail": "Build, then run the C tests (ctest)",
+      "type": "shell",
+      "command": "ctest",
+      "args": ["--test-dir", "build/release", "--output-on-failure"],
+      "dependsOn": "Build (release)",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test with game data",
+      "detail": "Build, then run the C tests plus the local ones on your imported disc",
+      "type": "shell",
+      "command": "ctest",
+      "args": ["--test-dir", "build/release", "--output-on-failure"],
+      "windows": {
+        "options": {
+          "env": {
+            "PATH": "C:\\msys64\\clang64\\bin;${env:PATH}",
+            "NUWORLD_TEST_DATA": "${env:APPDATA}\\crashwoc-nuworld\\disc"
+          }
+        }
+      },
+      "linux": {
+        "options": { "env": { "NUWORLD_TEST_DATA": "${env:HOME}/.local/share/crashwoc-nuworld/disc" } }
+      },
+      "dependsOn": "Build (release)",
+      "group": "test",
+      "problemMatcher": []
+    },
+
+    // ---- Helpers (hidden) --------------------------------------------------------------------------------
+    {
+      "label": "Configure (release, if needed)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["-P", "${workspaceFolder}/cmake/configure_once.cmake", "release"],
+      "hide": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Configure (debug, if needed)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["-P", "${workspaceFolder}/cmake/configure_once.cmake", "debug"],
+      "hide": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Clear scratch data",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["-E", "rm", "-rf", "${workspaceFolder}/build/scratch-data"],
+      "hide": true,
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    // Every .gsc of src/vfs/disc_manifest.inc that has something to draw (FINAL.GSC is truncated, TITLESPL.GSC a stub).
+    {
+      "id": "scene",
+      "type": "pickString",
+      "description": "Scene to draw",
+      "default": "LEVELS/B/HUB/HUB.GSC",
+      "options": [
+        "LEVELS/A/AIRSHIP/AIRSHIP.GSC",
+        "LEVELS/A/AVALANCH/AVALANCH.GSC",
+        "LEVELS/A/CASTLE/CASTLE.GSC",
+        "LEVELS/A/CASTLE_A/CASTLE_A.GSC",
+        "LEVELS/A/CASTLE_C/CASTLE_C.GSC",
+        "LEVELS/A/COLD_A/COLD_A.GSC",
+        "LEVELS/A/CORAL_C/CORAL.GSC",
+        "LEVELS/A/DROID/DROID.GSC",
+        "LEVELS/A/EARTH_R/EARTH.GSC",
+        "LEVELS/A/FARM/FARM.GSC",
+        "LEVELS/A/FIREBALL/BALLSOF.GSC",
+        "LEVELS/A/FIRE_FLY/FIRE_FLY.GSC",
+        "LEVELS/A/FIRE_ISL/FIRE.GSC",
+        "LEVELS/A/FIRE_R/FIRE_R.GSC",
+        "LEVELS/A/GARDEN/GARDEN.GSC",
+        "LEVELS/A/JUNGLE_A/JUNGLE_A.GSC",
+        "LEVELS/A/JUNGLE_R/JUNGLE.GSC",
+        "LEVELS/A/SEASHELL/SEASHELL.GSC",
+        "LEVELS/A/SNOW_M/SNOW.GSC",
+        "LEVELS/A/SPACE_A/SPACE_A.GSC",
+        "LEVELS/A/SPACE_R/SPACE_R.GSC",
+        "LEVELS/A/TSUNAMI/TOONARMY.GSC",
+        "LEVELS/A/TSUNAMI/WAVE.GSC",
+        "LEVELS/A/VOLCANO/VOLCANO.GSC",
+        "LEVELS/A/WATER_R/WATER.GSC",
+        "LEVELS/A/WEATH_R/WEATHER.GSC",
+        "LEVELS/A/WESTERN/WESTERN.GSC",
+        "LEVELS/A/WEST_A/WEST_A.GSC",
+        "LEVELS/B/DISCO/DISCO.GSC",
+        "LEVELS/B/GAMEOVER/CHAMBER.GSC",
+        "LEVELS/B/HUB/E3HUB.GSC",
+        "LEVELS/B/HUB/HUB.GSC",
+        "LEVELS/B/INTRO/CHAMBER.GSC",
+        "LEVELS/B/INTRO/CONTROL.GSC",
+        "LEVELS/B/INTRO/CORRIDOR.GSC",
+        "LEVELS/B/INTRO/ELEMEN.GSC",
+        "LEVELS/B/INTRO/HOUSE.GSC",
+        "LEVELS/B/INTRO/SPACE.GSC",
+        "LEVELS/B/INTRO/VOLCANO.GSC",
+        "LEVELS/B/INTRO2/BLACKBOX.GSC",
+        "LEVELS/B/LOGOS/JAPLOGOS.GSC",
+        "LEVELS/B/LOGOS/LOGOS.GSC",
+        "LEVELS/B/OUTRO/ICEBERG.GSC",
+        "LEVELS/B/OUTRO/STATION.GSC",
+        "LEVELS/B/OUTRO2/HOUSE.GSC",
+        "LEVELS/B/OUTRO2/ICEBERG.GSC",
+        "LEVELS/B/TITLES/TITLE.GSC",
+        "LEVELS/C/CAST_BUG/CAST_BUG.GSC",
+        "LEVELS/C/COLD_B/COLD_B.GSC",
+        "LEVELS/C/EARTH_B/EARTH_B.GSC",
+        "LEVELS/C/FIRE_B/FIRE_B.GSC",
+        "LEVELS/C/SNOW_B/SNOW_B.GSC",
+        "LEVELS/C/SNOW_B/SPACE_B.GSC",
+        "LEVELS/C/SPACE_B/SPACE_B.GSC",
+        "LEVELS/C/S_BALLS/S_BALLS.GSC",
+        "LEVELS/C/WATER_B/WATER_B.GSC",
+        "LEVELS/C/WEATH_B/WEATH_B.GSC",
+        "LEVELS/C/WEST_B/WEST_B.GSC",
+        "STUFF/CRATES.GSC",
+        "STUFF/FONT.GSC",
+        "STUFF/JEEPBITS.GSC",
+        "STUFF/PAUSE.GSC",
+        "STUFF/REDBITS.GSC",
+        "STUFF/WUMPA.GSC"
+      ]
+    }
+  ]
+}

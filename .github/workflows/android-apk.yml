@@ -1,0 +1,89 @@
+name: Android APK
+
+on:
+  push:
+    paths:
+      - "Crash bandicoot the warth of cortex Android/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    defaults:
+      run:
+        working-directory: Crash bandicoot the warth of cortex Android
+    env:
+      NDK_VERSION: "27.2.12479018"
+      CMAKE_VERSION: "3.31.1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Android SDK packages (NDK, CMake)
+        working-directory: .
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $SDK" >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "cmake;${CMAKE_VERSION}" \
+            "ndk;${NDK_VERSION}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          ls -d "$SDK/ndk/${NDK_VERSION}" "$SDK/cmake/${CMAKE_VERSION}"
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+
+      - name: Python tools
+        run: |
+          pip install -r tools/requirements.txt
+          echo "PYTHON_BIN=$(which python)" >> "$GITHUB_ENV"
+
+      - name: SDL3 for Android
+        run: |
+          curl -fL -o sdl.zip https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-devel-3.4.16-android.zip
+          mkdir -p android/app/libs
+          unzip -j sdl.zip '*.aar' -d android/app/libs
+
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+
+      - name: Build
+        run: |
+          set -o pipefail
+          gradle -p android assembleDebug --stacktrace --console=plain 2>&1 | tee "${GITHUB_WORKSPACE}/android-apk.log"
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk-build-log
+          path: |
+            android-apk.log
+            Crash bandicoot the warth of cortex Android/android/app/.cxx/**/*.log
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crashwoc-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

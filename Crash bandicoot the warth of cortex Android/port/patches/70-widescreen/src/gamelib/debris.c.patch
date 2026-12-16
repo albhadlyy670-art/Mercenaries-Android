@@ -1,0 +1,32 @@
+--- a/src/gamelib/debris.c
++++ b/src/gamelib/debris.c
+@@ -1534,7 +1534,8 @@ void DebrisDraw(void) {
+         visible = 1;
+         if (ParticleChunkRenderStack[i].debdata != 0) {
+             if (info->drawcutoff > 0.0f
+-                && CameraEmitterDistance(&ParticleChunkRenderStack[i].debdata->emitpos) > info->drawcutoff) {
++                && CameraEmitterDistance(&ParticleChunkRenderStack[i].debdata->emitpos) >
++                   NW_WIDE_SCALE(info->drawcutoff, nw_wide.draw)) {
+                 visible = 0;
+             }
+             mtx = ParticleChunkRenderStack[i].debdata->rotmtx;
+@@ -1542,7 +1543,8 @@ void DebrisDraw(void) {
+             pos.y = ParticleChunkRenderStack[i].debdata->emitpos.y;
+             pos.z = ParticleChunkRenderStack[i].debdata->emitpos.z;
+         } else {
+-            if (info->drawcutoff > 0.0f && CameraEmitterDistance(&ParticleChunkRenderStack[i].pos) > info->drawcutoff) {
++            if (info->drawcutoff > 0.0f && CameraEmitterDistance(&ParticleChunkRenderStack[i].pos) >
++                                              NW_WIDE_SCALE(info->drawcutoff, nw_wide.draw)) {
+                 visible = 0;
+             }
+             mtx = ParticleChunkRenderStack[i].rotmtx;
+@@ -1698,7 +1700,8 @@ void Debris(s32 paused) {
+         }
+         if (cur.deb->delay == 0) {
+             dist = CameraEmitterDistance(&cur.deb->emitpos);
+-            if (cur.deb->active != 0 && info->cuton <= dist && dist <= info->cutoff
++            if (cur.deb->active != 0 && info->cuton <= dist
++                && dist <= NW_WIDE_SCALE(info->cutoff, cur.deb->instances != 0 ? nw_wide.draw : 1.0f)
+                 && (debris_render_group == 0 || cur.deb->group_id == 0 || cur.deb->group_id == debris_render_group)) {
+                 if (cur.deb->reqcount == 0) {
+                     DebReAlloc(cur.deb, info->debnum);

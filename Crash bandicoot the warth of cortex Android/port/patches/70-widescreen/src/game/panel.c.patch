@@ -1,0 +1,47 @@
+--- a/src/game/panel.c
++++ b/src/game/panel.c
+@@ -207,6 +207,7 @@ inline s32 DrawPanel3DObject(s32 object, float x, float y, float z, float scalex
+         m._30 = x * PANEL3DMULX;
+         m._31 = y * PANEL3DMULY;
+         m._32 = z;
++        NW_WIDE_HUD(&m);
+         return NuRndrGScnObj(scn->gobjs[obj->instance->objid], &m);
+     }
+     return 0;
+@@ -281,6 +282,7 @@ inline s32 DrawPanel3DTempCharacter(u16 xrot, u16 yrot, u16 zrot, s32 rot, float
+     m._32 = z;
+     m._30 = x * PANEL3DMULX;
+     m._31 = y * PANEL3DMULY;
++    NW_WIDE_HUD(&m);
+     EvalModelAnim(model, &TempAnim, &m, tmtx, &dwa, 0);
+     return NuHGobjRndrMtxDwa(model->obj, &m, 1, 0, tmtx, dwa);
+ }
+@@ -288,6 +290,7 @@ inline s32 DrawPanel3DTempCharacter(u16 xrot, u16 yrot, u16 zrot, s32 rot, float
+ 
+ inline void MaxVP(void) {
+     NuVpSetSize((float)(MAXVPSIZEX << 4), (float)(MAXVPSIZEY << 3));
++    NW_WIDE_ONLY(nw_wide_vp(0);)
+ }
+ 
+ 
+@@ -304,10 +307,12 @@ inline void GameVP(void) {
+     if ((editor_active != 0) ||
+         ((paused != 0) && ((Cursor.menu < 3) || (Cursor.menu > 8)))) {
+         NuVpSetSize((float)(MAXVPSIZEX << 4), (float)(MAXVPSIZEY << 3));
++        NW_WIDE_ONLY(nw_wide_vp(0);)
+     } else {
+         x = (MAXVPSIZEX << 4) + (((MINVPSIZEX << 4) - (MAXVPSIZEX << 4)) * paused) / 0x19;
+         y = (MAXVPSIZEY << 3) + (((MINVPSIZEY << 3) - (MAXVPSIZEY << 3)) * paused) / 0x19;
+         NuVpSetSize((float)x, (float)y);
++        NW_WIDE_ONLY(nw_wide_vp(paused);)
+     }
+ }
+ 
+@@ -535,6 +540,7 @@ s32 DrawPanel3DCharacter(s32 character, float x, float y, float z,
+     m._32 = z;
+     m._30 = x * PANEL3DMULX;
+     m._31 = y * PANEL3DMULY;
++    NW_WIDE_HUD(&m);
+     if (((u32)action < 0x76) && (model->anmdata[action] != 0)) {
+         NuHGobjEvalAnim(model->obj, model->anmdata[action], anim_time, 0, 0,
+                         tmtx);

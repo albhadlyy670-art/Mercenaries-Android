@@ -1,0 +1,334 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call: # release.yml
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run; main and release runs always finish.
+concurrency:
+  group: build-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  deny-gamedata:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/deny_gamedata.py
+
+  tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install libclang
+        run: python3 -m pip install -r tools/requirements.txt
+      - name: Check port/units.toml against the decomp
+        run: python3 tools/gen_stubs.py --check
+      - name: Count the host-only blocks of the port patches
+        run: python3 tools/ee_gate.py --lint
+      - name: Check the decomp functions NuWorld replaces against port/copies.lock
+        run: python3 tools/copies.py --check
+      - name: Generate wrappers, stubs and function map
+        run: |
+          python3 tools/tu_filter.py --out build/gen
+          python3 tools/gen_stubs.py --out build/gen
+          python3 tools/gen_funcmap.py --out build/gen
+      - name: Type DB
+        run: python3 tools/typedb.py --out build/gen
+      - name: Check the PS2 mirror structs, the converters and the data image
+        run: |
+          python3 tools/gen_ps2types.py --check
+          python3 tools/gen_converters.py --check
+          python3 tools/gen_dataimage.py --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: typedb
+          path: build/gen/typedb.json
+      - name: Ownership of the retail functions
+        run: python3 tools/ownership.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ownership
+          path: build/gen/ownership.*
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
+        env:
+          CC: clang
+
+  typedb-probe:
+    needs: tools
+    runs-on: ubuntu-latest
+    container: ghcr.io/denzi-gh/crashwoc-decomp:latest
+    env:
+      NUWORLD_PROBE_DIRECT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: typedb
+          path: build/gen
+      - name: Install the decomp toolchain
+        working-directory: decomp
+        run: python3 tools/setup_toolchain.py --download
+      # The container's user does not own the checkout; tools/patches.py lists the submodule's files with git.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory '*'
+      - name: Check the type DB against the PS2 compiler
+        run: python3 tools/typedb_probe.py
+
+  ee-gate:
+    runs-on: ubuntu-latest
+    container: ghcr.io/denzi-gh/crashwoc-decomp:latest
+    env:
+      NUWORLD_EE_DIRECT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Install the decomp toolchain
+        working-directory: decomp
+        run: python3 tools/setup_toolchain.py --download
+      - name: Trust the checkout
+        run: git config --global --add safe.directory '*'
+      - name: The port patches leave the PS2 build unchanged
+        run: python3 tools/ee_gate.py
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          # clang 22 from apt.llvm.org: the same compiler as MSYS2 CLANG64 (22.04 ships 14).
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 22
+          echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
+          python3 -m pip install -r tools/requirements.txt
+          sudo apt-get update
+          sudo apt-get install -y ninja-build \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libxtst-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev \
+            libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libdbus-1-dev libudev-dev libibus-1.0-dev
+      - run: cmake --preset release
+      - run: cmake --build --preset release
+      - run: ctest --test-dir build/release --output-on-failure
+      - run: |
+          version="$(python3 tools/package.py version --full)"
+          [[ "$(./build/release/NuWorld --version)" =~ ^"CrashWOC: NuWorld $version "[0-9a-f]{7}$ ]]
+      - name: Check default data folder
+        run: |
+          data_home="$(mktemp -d)"
+          status=0
+          XDG_DATA_HOME="$data_home" ./build/release/NuWorld --verify > "$data_home/verify.log" 2>&1 || status=$?
+          test "$status" = 1
+          test -d "$data_home/crashwoc-nuworld"
+          test ! -e "$data_home/NuWorld"
+          grep -F "$data_home/crashwoc-nuworld/disc/" "$data_home/verify.log"
+      - name: Check the data image, the scenes and the boot without data
+        run: |
+          for mode in --check-data --check-scenes "--scene LEVELS/B/HUB/HUB.GSC" --boot-check; do
+            status=0
+            ./build/release/NuWorld --data-dir "$(mktemp -d)" $mode || status=$?
+            test "$status" = 2
+          done
+      - run: python3 tools/package.py stage build/release linux-x86_64 dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crashwoc-nuworld-linux-x86_64
+          path: dist/crashwoc-nuworld-linux-x86_64/
+
+  sanitize:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 22
+          sudo apt-get install -y ninja-build ccache libclang-rt-22-dev
+          echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
+          python3 -m pip install -r tools/requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: sanitize-${{ github.sha }}
+          restore-keys: sanitize-
+      # SDL without its desktop backends: no test opens a window or plays sound.
+      - run: >-
+          cmake --preset fuzz -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_KMSDRM=OFF -DSDL_ALSA=OFF -DSDL_JACK=OFF -DSDL_PIPEWIRE=OFF
+          -DSDL_PULSEAUDIO=OFF -DSDL_SNDIO=OFF -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_LIBUDEV=OFF -DSDL_UNIX_CONSOLE_BUILD=ON
+      - run: cmake --build --preset fuzz
+      - name: The tests and the seeds under ASan and UBSan
+        run: ctest --test-dir build/fuzz -j 4 --output-on-failure
+      - name: Fuzz the readers
+        run: |
+          mkdir -p build/fuzz/corpus build/fuzz/crashes
+          build/fuzz/nuworld_fuzz_vfs -max_total_time=25 -print_final_stats=1 \
+            -artifact_prefix=build/fuzz/crashes/ build/fuzz/corpus build/fuzz/fuzz-seeds
+          # A rejected file is a fatal error the harness returns from: what the load held leaks, as in retail.
+          mkdir -p build/fuzz/corpus-loaders
+          build/fuzz/nuworld_fuzz_loaders -max_total_time=25 -print_final_stats=1 -detect_leaks=0 -close_fd_mask=1 \
+            -artifact_prefix=build/fuzz/crashes/ build/fuzz/corpus-loaders build/fuzz/fuzz-seeds-loaders
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashes
+          path: build/fuzz/crashes/
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      # The generators run on this Python with pip's libclang.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            git
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+      - name: Install libclang
+        run: '"$(cygpath -u "$pythonLocation")/python.exe" -m pip install -r tools/requirements.txt'
+      - run: cmake --preset release -DPython3_EXECUTABLE="$(cygpath -m "$pythonLocation")/python.exe"
+      - run: cmake --build --preset release
+      - run: ctest --test-dir build/release --output-on-failure
+      - run: |
+          version="$("$(cygpath -u "$pythonLocation")/python.exe" tools/package.py version --full)"
+          [[ "$(./build/release/NuWorld.exe --version)" =~ ^"CrashWOC: NuWorld $version "[0-9a-f]{7}$ ]]
+      - name: Check the data image, the scenes and the boot without data
+        run: |
+          for mode in --check-data --check-scenes "--scene LEVELS/B/HUB/HUB.GSC" --boot-check; do
+            status=0
+            ./build/release/NuWorld.exe --data-dir "$(mktemp -d)" $mode || status=$?
+            test "$status" = 2
+          done
+
+  windows-msvc:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Install dependencies
+        run: |
+          pushd "$(cygpath -u "$RUNNER_TEMP")"
+          curl -fsSLO https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-win64.exe
+          echo "16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c *LLVM-22.1.8-win64.exe" | sha256sum -c -
+          ./LLVM-22.1.8-win64.exe //S
+          popd
+          clang --version
+          python -m pip install -r tools/requirements.txt
+      - run: cmake --preset msvc-release -DPython3_EXECUTABLE="$(cygpath -m "$pythonLocation")/python.exe"
+      - run: cmake --build --preset msvc-release
+      - run: ctest --test-dir build/msvc-release --output-on-failure
+      - run: |
+          version="$(python tools/package.py version --full)"
+          [[ "$(./build/msvc-release/NuWorld.exe --version)" =~ ^"CrashWOC: NuWorld $version "[0-9a-f]{7}$ ]]
+      - name: Check the data image, the scenes and the boot without data
+        run: |
+          for mode in --check-data --check-scenes "--scene LEVELS/B/HUB/HUB.GSC" --boot-check; do
+            status=0
+            ./build/msvc-release/NuWorld.exe --data-dir "$(mktemp -d)" $mode || status=$?
+            test "$status" = 2
+          done
+      - run: python tools/package.py stage build/msvc-release windows-x64 dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crashwoc-nuworld-windows-x64
+          path: dist/crashwoc-nuworld-windows-x64/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crashwoc-nuworld-windows-x64-symbols
+          path: dist/crashwoc-nuworld-windows-x64-symbols/
+      - name: Scan the package with Microsoft Defender
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          $excluded = (Get-MpPreference).ExclusionPath
+          if ($excluded) { Remove-MpPreference -ExclusionPath $excluded }
+          Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples
+          & $defender -SignatureUpdate
+          if ($LASTEXITCODE) { Write-Output "::warning::the Defender signatures were not updated" }
+          Get-MpComputerStatus | Format-List AMRunningMode, AntivirusSignatureVersion, AntivirusSignatureLastUpdated
+          $control = New-Item -ItemType Directory "$env:RUNNER_TEMP\defender-control"
+          Set-Content -NoNewline -LiteralPath "$control\control.com" -Value ('X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD' + '-ANTIVIRUS-TEST-FILE!$H+H*')
+          $report = & $defender -Scan -ScanType 3 -File $control.FullName -DisableRemediation
+          $report
+          if (-not ($report -match 'EICAR')) { throw "Defender did not detect the control file" }
+          $report = & $defender -Scan -ScanType 3 -File (Resolve-Path dist\crashwoc-nuworld-windows-x64).Path -DisableRemediation
+          $report
+          if (-not ($report -match 'found no threats')) { throw "Defender did not report the package clean" }
+
+
+  archive:
+    needs: [linux, windows-msvc]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.NUWORLD_BUILDS_TOKEN }}
+      ARCHIVE_REPO: denzi-gh/denzi-gh-crashwoc-nuworld-builds
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: crashwoc-nuworld-*
+          path: dist
+      - name: Package
+        run: |
+          tag="build-$(jq -r '.head_commit.timestamp[0:10]' "$GITHUB_EVENT_PATH" | tr -d -)-${GITHUB_SHA::7}"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          python3 tools/package.py archive "$tag" out dist/crashwoc-nuworld-*
+          {
+            echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
+            echo
+            jq -r '.commits[] | "- \(.id[0:7]) \(.message | split("\n")[0])"' "$GITHUB_EVENT_PATH"
+          } > notes.md
+      - name: Publish to the archive repo
+        run: |
+          if gh release view "$TAG" --repo "$ARCHIVE_REPO" > /dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$ARCHIVE_REPO" --clobber out/*
+          else
+            gh release create "$TAG" --repo "$ARCHIVE_REPO" --title "$TAG" --notes-file notes.md out/*
+          fi

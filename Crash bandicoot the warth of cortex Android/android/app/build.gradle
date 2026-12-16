@@ -1,0 +1,27 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "io.github.nuworld.android"
+    compileSdk 35
+    ndkVersion "27.2.12479018"
+
+    defaultConfig {
+        applicationId "io.github.nuworld.android"
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName "0.11.3"
+        ndk { abiFilters "arm64-v8a" }
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_shared", "-DNUWORLD_SYSTEM_SDL3=ON", "-DNUWORLD_TESTS=OFF",
+                          "-DPython3_EXECUTABLE=" + (System.getenv("PYTHON_BIN") ?: "python3")
+                targets "crashwoc-nuworld"
+            }
+        }
+    }
+    buildFeatures { prefab true }
+    externalNativeBuild { cmake { path "../../CMakeLists.txt"; version "3.31.1" } }
+}
+
+dependencies { implementation fileTree(dir: "libs", include: ["*.aar"]) }

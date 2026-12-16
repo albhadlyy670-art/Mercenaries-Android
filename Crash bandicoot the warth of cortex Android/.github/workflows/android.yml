@@ -1,0 +1,26 @@
+name: Android APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Python tools
+        run: |
+          pip install -r tools/requirements.txt
+          echo "PYTHON_BIN=$(which python)" >> "$GITHUB_ENV"
+      - name: SDL3 for Android
+        run: |
+          curl -fL -o sdl.zip https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-devel-3.4.16-android.zip
+          mkdir -p android/app/libs
+          unzip -j sdl.zip '*.aar' -d android/app/libs
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: Build
+        run: gradle -p android assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with: { name: crashwoc-apk, path: android/app/build/outputs/apk/debug/*.apk }

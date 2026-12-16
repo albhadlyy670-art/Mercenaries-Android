@@ -1,0 +1,11 @@
+--- a/src/game/ai.c
++++ b/src/game/ai.c
+@@ -4042,7 +4042,7 @@ typedef s32 (*aieventfn_t)(struct creature_s *c, struct nuvec_s *pos);
+  * events and attack locators. FindNearestCreature, FindAILabel and the two
+  * PlayerLateral tests are inlined.
+  */
+-void MoveCreature(struct creature_s *c)
++NW_HOST_LOOSE_CALLS void MoveCreature(struct creature_s *c)
+ {
+     struct nuvec_s v;
+     struct nuvec_s v2;

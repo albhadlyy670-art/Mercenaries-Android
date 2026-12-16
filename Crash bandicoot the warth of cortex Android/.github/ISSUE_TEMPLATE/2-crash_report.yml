@@ -1,0 +1,31 @@
+name: Crash / freeze / won't start
+description: The port crashes, freezes, hangs or does not start.
+type: Bug
+labels: ["crash", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If it crashes on startup, update your graphics driver first. Never attach or link game files or disc images.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: What you were doing right before, and whether it happens every time.
+      placeholder: "Example: Collected the last crystal in Arctic Antics, the game froze on the level end screen. Happens every time."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NuWorld version and OS
+      placeholder: "Example: NuWorld 0.1.0, Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Log, crash dump, screenshots or save file
+      description: >-
+        Drag files in here: `nuworld.log` from the NuWorld data folder (`nuworld.previous.log` if you started the game
+        again after the crash) and the newest `.dmp` in its `crashes` folder or in `crashes/reports`.

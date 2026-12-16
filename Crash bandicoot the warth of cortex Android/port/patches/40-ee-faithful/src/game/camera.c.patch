@@ -1,0 +1,29 @@
+--- a/src/game/camera.c
++++ b/src/game/camera.c
+@@ -492,7 +492,7 @@ Loop:
+             temp_rail_end = 2;
+         }
+     } else {
+-        ratio = distance / edgedist;
++        ratio = NW_EE_DIV(distance, edgedist);
+         dst->x += (p->x - dst->x) * ratio;
+         dst->y += (p->y - dst->y) * ratio;
+         dst->z += (p->z - dst->z) * ratio;
+@@ -560,7 +560,7 @@ void RailInfo(RailPosition *rpos, struct nuvec_s *pos, u16 *angle,
+                 v0.z = NuTrigTable[(ang + 0x4000) & 0xFFFF];
+                 dx = mid.x - pos->x;
+                 dz = mid.z - pos->z;
+-                l = 1.0f / NuFsqrt(dx * dx + dz * dz);
++                l = NW_EE_DIV(1.0f, NuFsqrt(dx * dx + dz * dz));
+                 v1.x = dx * l;
+                 v1.z = dz * l;
+                 dp = v0.x * v1.x + v0.z * v1.z;
+@@ -781,7 +781,7 @@ inline f32 LookUpDownRail(struct obj_s *obj, u16 angle, s32 mode) {
+ void MoveGameCamera(struct cammtx_s *GameCamera, struct obj_s *obj) {
+     static f32 Blend = 0.0f;
+     RailPosition RPos;
+-    struct nuvec_s pos;          /* where the camera wants to be */
++    NW_HOST_KEPT struct nuvec_s pos;          /* where the camera wants to be */
+     struct nuvec_s look;         /* where it looks */
+     struct nuvec_s seek;         /* per-axis seek rate toward pos */
+     struct nuvec_s tmp;

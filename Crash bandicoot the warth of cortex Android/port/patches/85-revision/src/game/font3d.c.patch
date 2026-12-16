@@ -1,0 +1,11 @@
+--- a/src/game/font3d.c
++++ b/src/game/font3d.c
+@@ -358,7 +358,7 @@ void InitFont3D(struct nugscn_s *gscn) {
+     if (gscn != 0) {
+         for (i = 0; Font3DTab[i].ascii != 0; i++) {
+             if (NuSpecialFind(gscn, &Font3DTab[i].obj, Font3DTab[i].name) != 0) {
+-                Font3DRemap[Font3DTab[i].ascii] = i;
++                Font3DRemap[NW_REV(Font3DTab[i].ascii, Font3DTab[i].ascii & 0xff)] = i;
+             }
+         }
+         for (i = 0; i <= 6; i++) {

@@ -1,0 +1,11 @@
+# NW_HOST blocks per concern, which the EE gate cannot check; change a count only with the patch that needs it.
+schema = 1
+
+[host_blocks]
+"10-host-base" = 31
+"40-ee-faithful" = 2
+"50-host-memory" = 10
+"85-revision" = 31
+"97-native-saves" = 82
+"98-desktop-menu" = 3
+"99-no-cut-loading" = 2

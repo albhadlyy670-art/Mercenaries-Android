@@ -1,0 +1,69 @@
+--- a/src/game/creature.c
++++ b/src/game/creature.c
+@@ -1895,7 +1895,9 @@ void ManageCreatures(void)
+     if ((Level == 0x25) || ((LDATA->flags & 0x202) != 0)) {
+         d = (f32)LDATA->farclip;
+     } else {
+-        d = AIVISRANGE;
++        /* attract demos replay PS2 input, so they keep the PS2's radius; so does the time trial clock, which once
++           out of it stays away until a restart */
++        d = NW_WIDE_SCALE(AIVISRANGE, Demo != 0 ? 1.0f : nw_wide.distance);
+     }
+     range2 = d;
+     if ((f32)LDATA->farclip < range2) {
+@@ -1965,7 +1967,8 @@ void ManageCreatures(void)
+                         }
+                     }
+                 } else if ((NuVecDistSqr(&AITab[Character[i].i_aitab].origin,
+-                                         &player->obj.pos, 0) > range2) ||
++                                         &player->obj.pos, 0) >
++                            NW_WIDE(range2, Character[i].obj.character == 0x76 ? nw_wide_ai_range2() : range2)) ||
+                            ((level_part_2 != 0) &&
+                             (AITab[Character[i].i_aitab].ai_type != 0x4F))) {
+                     Character[i].on = 0;
+@@ -2129,7 +2132,8 @@ void ManageCreatures(void)
+                     clock_ok = 0;
+                 }
+             } else if (NuVecDistSqr(&AITab[index].origin,
+-                                    &player->obj.pos, 0) < range2) {
++                                    &player->obj.pos, 0) <
++                       NW_WIDE(range2, AIType[ai->ai_type].character == 0x76 ? nw_wide_ai_range2() : range2)) {
+                 i = ((struct aitype_s *)(types + ai->ai_type * size))->character;
+                 NuDebugMsgProlog(".\\creature.c", 0x135C)(
+                     "ManageCreatures - new character = %s", CData[i].name);
+@@ -4806,6 +4810,7 @@ void DrawCreatures(struct creature_s *c, s32 count, s32 render, s32 shadow)
+     s32 shflag;
+     s32 reflect;
+     s32 old_frame;
++    NW_WIDE_ONLY(s32 wide_far;)
+     s32 VEHICLE;
+     s32 use_vehicle_matrix; /* mV was supplied by the vehicle renderer. */
+     u32 action;
+@@ -4856,6 +4861,7 @@ void DrawCreatures(struct creature_s *c, s32 count, s32 render, s32 shadow)
+ 
+         old_frame = c->obj.draw_frame;
+         c->obj.draw_frame = 0;
++        NW_WIDE_ONLY(wide_far = 0;)
+         if (c->used == 0) {
+             goto next;
+         }
+@@ -4900,9 +4906,10 @@ void DrawCreatures(struct creature_s *c, s32 count, s32 render, s32 shadow)
+             dist = (pCam->pos.x - c->obj.pos.x) * (pCam->pos.x - c->obj.pos.x) +
+                    (pCam->pos.z - c->obj.pos.z) * (pCam->pos.z - c->obj.pos.z);
+             if ((LDATA->flags & 0x200) == 0) {
+-                if (r2 < dist) {
++                if (NW_WIDE_SCALE(r2, nw_wide.draw2) < dist) {
+                     goto next;
+                 }
++                NW_WIDE_ONLY(wide_far = r2 < dist;)
+             }
+         }
+ 
+@@ -5402,6 +5409,7 @@ void DrawCreatures(struct creature_s *c, s32 count, s32 render, s32 shadow)
+         c->obj.draw_frame = old_frame + 1;
+ 
+     next:
++        NW_WIDE_ONLY(if (wide_far) c->obj.draw_frame = 0;)
+         c->anim_processed = 1;
+     }
+ 

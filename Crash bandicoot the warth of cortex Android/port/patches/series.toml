@@ -1,0 +1,58 @@
+# The port patch concerns in the order they apply; written by tools/patches.py rebuild.
+schema = 1
+
+[[concern]]
+name = "10-host-base"
+reason = "Builds the decomp for the host: the host branches of the platform headers, the nu_port.h includes, host prototypes and module headers, retail's mismatched prototypes in definition order, host-only casts."
+
+[[concern]]
+name = "20-lvalue"
+reason = "Cast-as-lvalue stores and loads (NW_PUT, NW_GET), which clang rejects."
+
+[[concern]]
+name = "40-ee-faithful"
+reason = "The EE's results where the host's differ: float division by zero, saturating float to int, retail's reads past an object (NW_EE_*, NW_RETAIL, NW_PAST, NW_HOST_INIT, ...)."
+
+[[concern]]
+name = "50-host-memory"
+reason = "64-bit layouts and heaps: host records beside the PS2 heaps (NW_HEAP_*), the superbuffer, locals retail hands out, record strides and pointer halves."
+
+[[concern]]
+name = "60-host-loop"
+reason = "Busy-waits that yield to the host (NW_HOST_IDLE)."
+
+[[concern]]
+name = "70-widescreen"
+reason = "Hor+ widescreen (NW_WIDE*)."
+
+[[concern]]
+name = "80-interp"
+reason = "Display-rate interpolation keys and snaps (NW_INTERP_*)."
+
+[[concern]]
+name = "85-revision"
+reason = "The late revision (PAL v2.01, USA v1.01) beside PAL v1.03's code (NW_REV)."
+
+[[concern]]
+name = "95-load-bounds"
+reason = "Loads bounded by their buffers, so a file from an overlay cannot run past them (NW_LOAD_*)."
+
+[[concern]]
+name = "97-native-saves"
+reason = "NuWorld's own saves, not the memory card: the save menus, NEW GAME and the editors' file media call src/port/saves.h on the host; the card's state, notices, format menus and save icon stay the EE's (#ifndef NW_HOST)."
+
+[[concern]]
+name = "98-desktop-menu"
+reason = "Desktop exit entries consume confirmation after retail's input guards and navigation, before its menu actions."
+
+[[concern]]
+name = "99-long-names"
+reason = "NuWorld's longer names shown where the game shows a game's or a time trial record's own (src/port/names.h): the pause panel, the times' lines."
+
+[[concern]]
+name = "99-no-cut-loading"
+reason = "No time-tunnel LOADING screen before a cutscene: BGLoadCutMovie keeps the screen black and ends as soon as the background load does."
+
+[[concern]]
+name = "99-relic-spin"
+reason = "The new time trial record's relic turns on the results like the pause panel's, and the glow behind a turning relic widens and narrows with it, with [game] relic_spin (NW_RELIC_SPIN, NW_RELIC_GLOW)."

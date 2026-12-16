@@ -1,0 +1,1281 @@
+/*
+ * Unit: nusound/nusound
+ *
+ * Functions:
+ *   0x001c2290 SOUND_CopyIOPBuffer
+ *   0x001c23f8 SOUND_CancelCheckStereo
+ *   0x001c2470 init_adpcm
+ *   0x001c27a0 TransferAllSpotFX
+ *   0x001c29c0 SOUND_StoreLocalStart
+ *   0x001c2ab8 SOUND_RestoreLocalStart
+ *   0x001c2bb0 SOUND_InitAdpcmLocal
+ *   0x001c2ca8 NuSoundInit
+ *   0x001c2da8 NuSoundApply3d
+ *   0x001c3008 NuSoundUpdate
+ *   0x001c31c8 NuSoundFlushLoops
+ *   0x001c32d8 NuSoundPlay
+ *   0x001c3498 NuSoundPlayChan
+ *   0x001c35f0 NuSoundPlay3d
+ *   0x001c37a8 NuSoundPlay3dChan
+ *   0x001c3900 NuSoundPlayStereo
+ *   0x001c3b28 NuSoundPlayStereo2
+ *   0x001c3d48 NuSoundPlay3dLoopSfx
+ *   0x001c3f40 NuSoundKillAllAudio
+ *   0x001c41f0 SOUND_StopSound
+ *   0x001c4230 NuSoundSetChannelPitch
+ *   0x001c4290 NuSoundGetSteroPitch
+ *   0x001c4298 NuSoundStopStream
+ *   0x001c42e0 NuSoundLocalSet
+ *   0x001c4440 NuSoundListener
+ *   0x001c4448 NuSoundKeyStatus
+ *   0x001c4470 NuSoundSetGlobalDat
+ *   0x001c44b0 NuSoundSetLocalDat
+ *   0x001c44f0 SOUND_SIFTransfer
+ *   0x001c4540 SOUND_InitIOP
+ *   0x001c45d0 SetIOPCommand
+ *   0x001c4698 SetIOPCommandEx
+ *   0x001c4760 FlushIOPCommand
+ *   0x001c4808 SOUND_AllChannelEffectsOff
+ *   0x001c48c8 SOUND_AllChannelEffectsOn
+ *   0x001c4988 SOUND_SetChannelEffectOff
+ *   0x001c4a48 SOUND_SetChannelEffectOn
+ *   0x001c4b08 SOUND_SetEffectMasterVolume
+ *   0x001c4bd0 SOUND_DisableEffects
+ *   0x001c4c90 SOUND_EnableEffects
+ *   0x001c4d68 SOUND_FindFreeSPUChannel
+ *   0x001c4de0 SOUND_SetSPUWriteAddress
+ *   0x001c4e18 SOUND_AllocateStreamBuffer
+ *   0x001c4e60 SOUND_PlayStream
+ *   0x001c4ef0 SOUND_PlaySFX
+ *   0x001c4f60 SOUND_TransferSFX
+ *   0x001c4f90 SOUND_SetChannelVolume
+ *   0x001c4fe0 SOUND_SetChannelPitch
+ *   0x001c5028 SOUND_GetStatus
+ *   0x001c5050 SOUND_Pause
+ *   0x001c5070 SOUND_Resume
+ *   0x001c5090 SOUND_InitStreamData
+ *   0x001c50b0 SOUND_InitSPU
+ *   0x001c50f0 SOUND_AddSamples
+ *   0x001c5230 SOUND_SetMaxStreamLimit
+ *   0x001c5258 SOUND_CheckAndStartStereo
+ *   0x001c5320 SOUND_SetChannelPitchStereo
+ *   0x001c5368 SOUND_CloseStreamBuffer
+ *   0x001c5390 NuSoundInitLoopInfo
+ *   0x001c53d0 NuSoundFindFree
+ *   0x001c5428 NuSoundFindLoopInfo
+ */
+
+#include "nu_libc.h"
+
+#include "nu3d/nucamera.h"
+#include "nucore/nuerror.h"
+#include "numath/numathtypes.h"
+#include "numath/nuvec4.h"
+#include "nusound/nusound.h"
+
+typedef struct sceSifRpcData {
+    void *paddr;
+    unsigned int pid;
+    int tid;
+    unsigned int mode;
+} sceSifRpcData;
+
+typedef struct sceSifClientData {
+    sceSifRpcData rpcd;
+    unsigned int command;
+    void *buff;
+    void *cbuff;
+    void *end_func;
+    void *end_param;
+    void *serve;
+} sceSifClientData;
+
+typedef struct NuSoundLoopInfo {
+    struct nuvec_s *pos;
+    short playing;
+    short channel;
+    short timer;
+    short pad;
+    short left;
+    short right;
+} NuSoundLoopInfo;
+
+extern void NuFileGetCurrentPath(char *path);
+extern void sceSifInitRpc(unsigned int mode);
+extern int sceSifBindRpc(sceSifClientData *client, unsigned int request,
+                         unsigned int mode);
+extern int sceSifCallRpc(sceSifClientData *client, unsigned int function,
+                         unsigned int mode, void *send, int send_size,
+                         void *receive, int receive_size, void *end_func,
+                         void *end_param);
+extern int sceSifCheckStatRpc(sceSifRpcData *rpcd);
+extern int sceGsSyncV(int mode);
+extern float NuFsqrt(float x);
+
+int NuSoundApply3d(struct nuvec_s *pos, int *left, int *right);
+
+void SOUND_CopyIOPBuffer(void);
+int init_adpcm(struct nusound_filename_info_s *sfx_info);
+void TransferAllSpotFX(int first);
+void SOUND_StoreLocalStart(void);
+void SetIOPCommand(short command, short count);
+void SetIOPCommandEx(short command, short size, void *data);
+int FlushIOPCommand(int mode);
+
+extern int nusound_irx_loaded;
+extern struct nuvec_s D_002D3EF0;
+float nusound_fade_start = 2.0f;
+float nusound_fade_end = 15.0f;
+int nusound_dpl_enabled = 1;
+int IOP_Cnt = 0;
+int SOUND_STEREO_READY_FLAG = 0;
+int SOUND_CD_STATUS = 0;
+int SOUND_SPU_ADDR = 0;
+int SOUND_STREAM_CD_ACCESS = 0;
+int SOUND_IOP_REQUEST_LOAD = -1;
+int SOUND_STREAM_STATUS = 0;
+int SOUND_SFX_TRANSFER_STATUS = 0;
+int SOUND_SFX_TRANSFER_END = 0;
+int SOUND_SHUTOFF_STATUS = 0;
+static int fileinfo_cnt = 0;
+int SSample = 0;
+int VolL = 0x3FFF;
+int VolR = 0x3FFF;
+int SStat = 0;
+int Pitch = 0xEB3;
+int Pitch22khz = 0x759;
+int SChan = 6;
+int Attack = 0;
+int Release = 0x10;
+struct nuvec_s *NuSoundListenPos = 0;
+int NuSndSteroPitch = 0;
+extern int NoSoundPlease;
+static sceSifClientData nusound_client_data __attribute__((aligned(32)));
+static struct nusound_filename_info_s ADPCM_FileNames[300];
+
+#define camera_position D_002D3EF0
+
+#define SOUND_RPC_ID 0x12345
+
+volatile unsigned char SOUND_SPUKeyStatus[48] = { 0 };
+int SOUND_STREAM_SPU_CHAN[4] = { 0 };
+int SOUND_STREAM_ID[4] = { 0 };
+int SOUND_STREAM_SPU_ADDR[4] = { 0 };
+int SOUND_STREAM_PLAY_HALF[4] = { 0 };
+int SOUND_STREAM_ENV[4] = { 0 };
+NuSoundLoopInfo NuSndLoopInfo[8] = { { 0 } };
+/* SIF RPC send/receive buffers: DMA needs 64-byte alignment */
+unsigned short senddata[1024] __attribute__((aligned(64))) = { 0 };
+short IOPCommandData[1024] = { 0 };
+volatile int sbuff2[128] __attribute__((aligned(64))) = { 0 };
+
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+
+static inline int sound_rpc_transfer(int function, void *data, int mode)
+{
+    sceSifCallRpc(&nusound_client_data, function, mode, data, 0x800,
+                  (void *)sbuff2, 0x200, 0, 0);
+    return sbuff2[0];
+}
+
+
+static inline void bind_sound_rpc(void)
+{
+    int delay;
+
+    sceSifInitRpc(0);
+    while (1) {
+        if (sceSifBindRpc(&nusound_client_data, SOUND_RPC_ID, 0) < 0) {
+            printf("error: sceSifBindRpc \n");
+            while (1) {
+            }
+        }
+        delay = 10000;
+        while (delay--) {
+        }
+        if (nusound_client_data.serve != 0) {
+            break;
+        }
+    }
+}
+
+
+static inline void transfer_sample_infos(struct nusound_filename_info_s *info)
+{
+    int batch;
+
+    batch = 12;
+    while (info->Filename[0] != 0) {
+        if (batch == 0) {
+            FlushIOPCommand(0);
+            batch = 12;
+        }
+        batch--;
+        if (fileinfo_cnt < 300) {
+            ADPCM_FileNames[fileinfo_cnt] = *info;
+            SetIOPCommandEx(0x1A, sizeof(struct nusound_filename_info_s), info);
+            info++;
+            fileinfo_cnt++;
+        } else {
+            NuErrorProlog("..\\nu2crash.ps2\\nusound\\nusound.c", 0x234)(
+                "Too many sample files");
+        }
+    }
+}
+
+
+static inline void queue_iop_command(short command, short count)
+{
+    int i;
+
+    if (IOP_Cnt + count + 3 >= 0x400) {
+        printf("*** Function:SetIOPCommand - IOP Buffer full ***\n");
+        return;
+    }
+    senddata[IOP_Cnt + 1] = command;
+    senddata[IOP_Cnt + 2] = count;
+    for (i = 0; i < count; i++) {
+        senddata[IOP_Cnt + 3 + i] = IOPCommandData[i];
+    }
+    IOP_Cnt += count + 2;
+    senddata[0]++;
+}
+
+
+static inline int flush_iop_commands(int mode)
+{
+    int count;
+
+    SOUND_CopyIOPBuffer();
+    if (sceSifCheckStatRpc(&nusound_client_data.rpcd) != 0) {
+        return -1;
+    }
+    if (senddata[0] == 0) {
+        return -2;
+    }
+    sound_rpc_transfer(0, senddata, mode);
+    count = IOP_Cnt;
+    senddata[0] = 0;
+    IOP_Cnt = 0;
+    return count;
+}
+
+
+static inline int play_stream(int stream, int bank, unsigned int channel,
+                              int left, int right, int pitch, int start,
+                              int flags, int priority)
+{
+    int envelope;
+
+    if (channel >= 0x30) {
+        return -1;
+    }
+    channel += bank << 8;
+    left &= 0x7FFF;
+    envelope = flags + (priority << 8);
+    right &= 0x7FFF;
+    if (bank != 0x80) {
+        SOUND_SPUKeyStatus[channel] = 0;
+    }
+    IOPCommandData[0] = stream;
+    IOPCommandData[1] = channel;
+    IOPCommandData[2] = left;
+    IOPCommandData[3] = right;
+    IOPCommandData[4] = pitch;
+    IOPCommandData[5] = start;
+    IOPCommandData[6] = envelope;
+    SetIOPCommand(1, 7);
+    return 0;
+}
+
+
+static inline int play_sfx(int sample, unsigned int channel, int left,
+                           int right, int pitch, int flags, int priority)
+{
+    if (channel >= 0x30) {
+        return -1;
+    }
+    IOPCommandData[0] = sample;
+    IOPCommandData[1] = channel;
+    left &= 0x7FFF;
+    right &= 0x7FFF;
+    IOPCommandData[2] = left;
+    IOPCommandData[3] = right;
+    IOPCommandData[4] = pitch;
+    IOPCommandData[5] = flags + (priority << 8);
+    SetIOPCommand(0, 6);
+    return 0;
+}
+
+
+static inline int find_free_channel(int channel)
+{
+    int i;
+    int candidate;
+
+    for (i = 0; i < 0x12; i++) {
+        candidate = (channel - 6 + i) % 0x12 + 6;
+        if (SOUND_SPUKeyStatus[candidate] == 0) {
+            return candidate;
+        }
+    }
+    return channel;
+}
+
+
+static inline void init_spu(void)
+{
+    char path[256];
+
+    NuFileGetCurrentPath(path);
+    SetIOPCommandEx(7, strlen(path) + 1, path);
+}
+
+
+static inline void request_status(int request)
+{
+    IOPCommandData[0] = request;
+    SetIOPCommand(9, 1);
+}
+
+
+static inline void transfer_sfx(int sample, int channel)
+{
+    IOPCommandData[0] = sample;
+    IOPCommandData[1] = channel;
+    SetIOPCommand(6, 2);
+}
+
+
+static inline int set_channel_volume(unsigned int channel, int left, int right)
+{
+    if (channel >= 0x30) {
+        return -1;
+    }
+    IOPCommandData[0] = channel;
+    IOPCommandData[1] = left;
+    IOPCommandData[2] = right;
+    SetIOPCommand(2, 3);
+    return 0;
+}
+
+
+static inline int set_channel_pitch(unsigned int channel, int pitch)
+{
+    if (channel >= 0x30) {
+        return -1;
+    }
+    IOPCommandData[0] = channel;
+    IOPCommandData[1] = pitch;
+    SetIOPCommand(3, 2);
+    return 0;
+}
+
+
+static inline void set_spu_write_address(unsigned int address)
+{
+    IOPCommandData[0] = address >> 16;
+    IOPCommandData[1] = address;
+    SetIOPCommand(0xE, 2);
+}
+
+
+static inline void allocate_stream_buffer(int stream, unsigned int address,
+                                          unsigned int size)
+{
+    IOPCommandData[0] = stream;
+    IOPCommandData[1] = address >> 16;
+    IOPCommandData[2] = address;
+    IOPCommandData[3] = size >> 16;
+    IOPCommandData[4] = size;
+    SetIOPCommand(0xD, 5);
+}
+
+
+static inline void set_max_stream_limit(int limit)
+{
+    IOPCommandData[0] = limit;
+    SetIOPCommand(0x10, 1);
+}
+
+
+static inline void check_and_start_stereo(int stream, int left_channel,
+                                          int right_channel)
+{
+    IOPCommandData[0] = stream;
+    IOPCommandData[1] = left_channel;
+    IOPCommandData[2] = right_channel;
+    queue_iop_command(0x11, 3);
+}
+
+
+static inline NuSoundLoopInfo *find_loop_info(struct nuvec_s *pos)
+{
+    NuSoundLoopInfo *info;
+    int free;
+    int i;
+
+    free = -1;
+    for (i = 0; i < 8; i++) {
+        info = &NuSndLoopInfo[i];
+        if (info->timer == 0) {
+            free = i;
+        }
+        if (info->pos == pos) {
+            return info;
+        }
+    }
+    if (free == -1) {
+        return 0;
+    }
+    NuSndLoopInfo[free].pos = pos;
+    NuSndLoopInfo[free].playing = 0;
+    return &NuSndLoopInfo[free];
+}
+
+
+void SOUND_CopyIOPBuffer(void)
+{
+    int i;
+    int j;
+
+    SOUND_CD_STATUS = sbuff2[23];
+    SOUND_SHUTOFF_STATUS = sbuff2[27];
+    SOUND_STREAM_CD_ACCESS = sbuff2[0];
+    SOUND_IOP_REQUEST_LOAD = sbuff2[24];
+    SOUND_STREAM_STATUS = sbuff2[1];
+    for (i = 0; i < 4; i++) {
+        SOUND_STREAM_SPU_CHAN[i] = sbuff2[2 + i];
+        SOUND_STREAM_ID[i] = sbuff2[6 + i];
+        SOUND_STREAM_SPU_ADDR[i] = sbuff2[10 + i];
+        SOUND_STREAM_PLAY_HALF[i] = sbuff2[14 + i];
+        SOUND_STREAM_ENV[i] = sbuff2[18 + i];
+    }
+    SOUND_SFX_TRANSFER_STATUS = sbuff2[26];
+    SOUND_SFX_TRANSFER_END = sbuff2[22];
+    SOUND_STEREO_READY_FLAG = sbuff2[28];
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 16; j++) {
+            SOUND_SPUKeyStatus[i * 16 + j] = (sbuff2[29 + i] >> (30 - j * 2)) & 3;
+        }
+    }
+}
+
+
+void SOUND_CancelCheckStereo(void)
+{
+    queue_iop_command(0x12, 0);
+}
+
+
+int init_adpcm(struct nusound_filename_info_s *sfx_info)
+{
+    int i;
+
+    bind_sound_rpc();
+    init_spu();
+    flush_iop_commands(0);
+    transfer_sample_infos(sfx_info);
+    FlushIOPCommand(0);
+    SetIOPCommand(0xC, 0);
+    for (i = 0; i < 5; i++) {
+        allocate_stream_buffer(i, 0x5010 + i * 0xD700, 0xD700);
+    }
+    set_spu_write_address(0x48310);
+    set_max_stream_limit(5);
+    flush_iop_commands(0);
+    return 0;
+}
+
+
+void TransferAllSpotFX(int first)
+{
+    int failures;
+    int i;
+
+    failures = 0;
+    if (NoSoundPlease) {
+        return;
+    }
+    printf("Transfering resident SFX....\n");
+    for (i = first; i < 1000; i++) {
+        transfer_sfx(i + 0x1000, i);
+        request_status(-1);
+        flush_iop_commands(0);
+        SOUND_CopyIOPBuffer();
+        while (SOUND_SFX_TRANSFER_STATUS) {
+            flush_iop_commands(0);
+            request_status(-1);
+        }
+        if (SOUND_SFX_TRANSFER_END == 1) {
+            printf("End of transfer. Found %d resident SFX\n", failures);
+            return;
+        }
+        if (SOUND_SFX_TRANSFER_END == 2) {
+            printf("File Not Found (id %x)\n", i + 0x1000);
+        } else {
+            failures++;
+        }
+    }
+    printf("Transfered resident SFX....\n");
+}
+
+
+void SOUND_StoreLocalStart(void)
+{
+    queue_iop_command(0x1B, 0);
+    flush_iop_commands(0);
+}
+
+
+void SOUND_RestoreLocalStart(void)
+{
+    queue_iop_command(0x1C, 0);
+    flush_iop_commands(0);
+}
+
+
+void SOUND_InitAdpcmLocal(void)
+{
+    queue_iop_command(0x1D, 0);
+    flush_iop_commands(0);
+}
+
+
+void NuSoundInit(struct nusound_filename_info_s *sfx_info)
+{
+    int i;
+
+    if (!nusound_irx_loaded) {
+        NuDebugMsgProlog("..\\nu2crash.ps2\\nusound\\nusound.c", 0x433)(
+            "Sound services not available - could not load IRX module");
+        return;
+    }
+    for (i = 0; i < 8; i++) {
+        NuSndLoopInfo[i].pos = 0;
+        NuSndLoopInfo[i].channel = i + 0x18;
+        NuSndLoopInfo[i].timer = 0;
+        NuSndLoopInfo[i].playing = 0;
+    }
+    init_adpcm(sfx_info);
+    flush_iop_commands(0);
+    TransferAllSpotFX(0);
+    SOUND_StoreLocalStart();
+}
+
+
+int NuSoundApply3d(struct nuvec_s *pos, int *left, int *right)
+{
+    struct nuvec4_s screen;
+    float dx;
+    float dy;
+    float dz;
+    float dist;
+    float fade;
+    float pan;
+    float volume_left;
+    float volume_right;
+
+    if (NuSoundListenPos == 0) {
+        NuSoundListenPos = &camera_position;
+    }
+    dx = pos->x - NuSoundListenPos->x;
+    dy = pos->y - NuSoundListenPos->y;
+    dz = pos->z - NuSoundListenPos->z;
+    dist = NuFsqrt(dx * dx + dy * dy + dz * dz);
+    if (dist > nusound_fade_end) {
+        return 0;
+    }
+    if (dist > nusound_fade_start) {
+        fade = (nusound_fade_end - dist) / (nusound_fade_end - nusound_fade_start);
+    } else {
+        fade = 1.0f;
+    }
+    volume_left = *left;
+    volume_right = *right;
+    screen.x = pos->x;
+    screen.y = pos->y;
+    screen.z = pos->z;
+    screen.w = 1.0f;
+    NuVec4MtxTransformH(&screen, &screen, NuCameraGetVPCMtx());
+    if (screen.w != 0.0f) {
+        screen.x /= screen.w;
+    }
+    if (screen.w < 0.0f) {
+        screen.x = -screen.x;
+        if (nusound_dpl_enabled) {
+            volume_right = -volume_right;
+        }
+    }
+    pan = MAX(-1.0f, MIN(1.0f, screen.x));
+    screen.x = pan;
+    volume_left *= (1.0f - pan) * 0.5f * fade;
+    volume_right *= (pan + 1.0f) * 0.5f * fade;
+    if (volume_left > 16383.0f) {
+        volume_left = 16383.0f;
+    }
+    if (volume_right > 16383.0f) {
+        volume_right = 16383.0f;
+    }
+    if (volume_left < -16383.0f) {
+        volume_left = -16383.0f;
+    }
+    if (volume_right < -16383.0f) {
+        volume_right = -16383.0f;
+    }
+    *left = volume_left;
+    *right = volume_right;
+    return 1;
+}
+
+
+void NuSoundUpdate(void)
+{
+    NuSoundLoopInfo *info;
+    int left;
+    int right;
+    int i;
+
+    if (nusound_irx_loaded) {
+        info = NuSndLoopInfo;
+        for (i = 0; i < 8; info++, i++) {
+            if (info->timer != 0) {
+                if (--info->timer == 0) {
+                    info->playing = 0;
+                }
+                if (info->timer < 8) {
+                    left = info->left * info->timer / 8;
+                    right = info->right * info->timer / 8;
+                    if (NuSoundApply3d(info->pos, &left, &right) == 0) {
+                        set_channel_volume(info->channel, 0, 0);
+                    } else {
+                        set_channel_volume(info->channel, left, right);
+                    }
+                }
+            }
+        }
+        request_status(SOUND_IOP_REQUEST_LOAD);
+        flush_iop_commands(1);
+    }
+}
+
+
+void NuSoundFlushLoops(void)
+{
+    NuSoundLoopInfo *info;
+    int i;
+
+    if (nusound_irx_loaded) {
+        info = NuSndLoopInfo;
+        for (i = 0; i < 8; i++, info++) {
+            info->playing = 0;
+            set_channel_volume(info->channel, 0, 0);
+        }
+        request_status(SOUND_IOP_REQUEST_LOAD);
+        flush_iop_commands(1);
+    }
+}
+
+
+void NuSoundPlay(int sfx, int left, int right, int pitch)
+{
+    if (nusound_irx_loaded) {
+        if (left >= 0x4000) {
+            left = 0x3FFF;
+        }
+        if (right >= 0x4000) {
+            right = 0x3FFF;
+        }
+        if (left <= -0x4000) {
+            left = -0x3FFF;
+        }
+        if (right <= -0x4000) {
+            right = -0x3FFF;
+        }
+        if (ADPCM_FileNames[sfx].ID >= 0x1000) {
+            SChan = find_free_channel(SChan);
+            play_sfx(ADPCM_FileNames[sfx].ID, SChan, left, right, pitch,
+                     Attack, Release);
+            SChan = (SChan - 6 + 1) % 0x12 + 6;
+        } else {
+            play_stream(ADPCM_FileNames[sfx].ID, 0x80, 0, left, right, pitch,
+                        2, Attack, Release);
+        }
+    }
+}
+
+
+void NuSoundPlayChan(int sfx, int left, int right, int pitch, int channel)
+{
+    int sample;
+
+    if (nusound_irx_loaded) {
+        if (left >= 0x4000) {
+            left = 0x3FFF;
+        }
+        if (right >= 0x4000) {
+            right = 0x3FFF;
+        }
+        if (left <= -0x4000) {
+            left = -0x3FFF;
+        }
+        if (right <= -0x4000) {
+            right = -0x3FFF;
+        }
+        sample = ADPCM_FileNames[sfx].ID;
+        if (sample >= 0x1000) {
+            play_sfx(sample, channel, left, right, pitch, Attack, Release);
+        } else {
+            play_stream(sample, channel, channel, left, right, pitch, 2, Attack,
+                        Release);
+        }
+    }
+}
+
+
+void NuSoundPlay3d(struct nuvec_s *pos, int sfx, int left, int right, int pitch)
+{
+    if (nusound_irx_loaded) {
+        if (NuSoundApply3d(pos, &left, &right)) {
+            if (ADPCM_FileNames[sfx].ID >= 0x1000) {
+                SChan = find_free_channel(SChan);
+                play_sfx(ADPCM_FileNames[sfx].ID, SChan, left, right, pitch,
+                         Attack, Release);
+                SChan = (SChan - 6 + 1) % 0x12 + 6;
+            } else {
+                play_stream(ADPCM_FileNames[sfx].ID, 0x80, 0, left, right,
+                            pitch, 2, Attack, Release);
+            }
+        }
+    }
+}
+
+
+void NuSoundPlay3dChan(struct nuvec_s *pos, int sfx, int left, int right, int pitch,
+                       int channel)
+{
+    int sample;
+
+    if (nusound_irx_loaded) {
+        if (NuSoundApply3d(pos, &left, &right)) {
+            sample = ADPCM_FileNames[sfx].ID;
+            if (sample >= 0x1000) {
+                play_sfx(sample, channel, left, right, pitch, Attack, Release);
+            } else {
+                play_stream(sample, channel, channel, left, right, pitch, 2,
+                            Attack, Release);
+            }
+        }
+    }
+}
+
+
+void NuSoundPlayStereo(int sfx_left, int sfx_right, int left, int right,
+                       int pitch)
+{
+    if (ADPCM_FileNames[sfx_left].ID < 0x1000
+        && ADPCM_FileNames[sfx_right].ID < 0x1000) {
+        printf("****** Playing Stereo ******\n");
+        if (left >= 0x4000) {
+            left = 0x3FFF;
+        }
+        if (left <= -0x4000) {
+            left = -0x3FFF;
+        }
+        if (right >= 0x4000) {
+            right = 0x3FFF;
+        }
+        if (right <= -0x4000) {
+            right = -0x3FFF;
+        }
+        NuSndSteroPitch = pitch;
+        play_stream(ADPCM_FileNames[sfx_left].ID, 0, 0, left, 0, 0, 2,
+                    Attack, Release);
+        play_stream(ADPCM_FileNames[sfx_right].ID, 1, 1, 0, right, 0, 2,
+                    Attack, Release);
+        check_and_start_stereo(0, 1, pitch);
+    }
+}
+
+
+void NuSoundPlayStereo2(int sfx_left, int sfx_right, int left, int right,
+                        int pitch)
+{
+    if (ADPCM_FileNames[sfx_left].ID < 0x1000
+        && ADPCM_FileNames[sfx_right].ID < 0x1000) {
+        printf("****** Playing Stereo 2 ******\n");
+        if (left >= 0x4000) {
+            left = 0x3FFF;
+        }
+        if (left <= -0x4000) {
+            left = -0x3FFF;
+        }
+        if (right >= 0x4000) {
+            right = 0x3FFF;
+        }
+        if (right <= -0x4000) {
+            right = -0x3FFF;
+        }
+        play_stream(ADPCM_FileNames[sfx_left].ID, 2, 2, left, 0, 0, 2,
+                    Attack, Release);
+        play_stream(ADPCM_FileNames[sfx_right].ID, 3, 3, 0, right, 0, 2,
+                    Attack, Release);
+        check_and_start_stereo(2, 3, pitch);
+    }
+}
+
+
+void NuSoundPlay3dLoopSfx(struct nuvec_s *pos, int sfx, int left, int right, int pitch)
+{
+    NuSoundLoopInfo *info;
+    int base_left;
+    int base_right;
+
+    if (nusound_irx_loaded) {
+        base_left = left;
+        base_right = right;
+        if (NuSoundApply3d(pos, &left, &right)) {
+            if (ADPCM_FileNames[sfx].ID >= 0x1000) {
+                info = find_loop_info(pos);
+                if (info) {
+                    if (info->playing == 0) {
+                        info->playing = 1;
+                        play_sfx(ADPCM_FileNames[sfx].ID, info->channel, left,
+                                 right, pitch, Attack, Release);
+                    } else {
+                        set_channel_volume(info->channel, left, right);
+                        set_channel_pitch(info->channel, pitch);
+                    }
+                    info->timer = 12;
+                    info->right = base_right;
+                    info->left = base_left;
+                }
+            }
+        }
+    }
+}
+
+
+void NuSoundKillAllAudio(void)
+{
+    if (nusound_irx_loaded) {
+        printf("****** Stopping Sounds ******\n");
+        while (1) {
+            queue_iop_command(0x21, 0);
+            flush_iop_commands(0);
+            request_status(-1);
+            flush_iop_commands(0);
+            if (SOUND_SHUTOFF_STATUS) {
+                break;
+            }
+            sceGsSyncV(0);
+        }
+        do {
+            sceGsSyncV(0);
+            flush_iop_commands(0);
+            request_status(-1);
+            flush_iop_commands(0);
+        } while (SOUND_SHUTOFF_STATUS);
+        printf("****** Stopped Sounds ******\n");
+    }
+}
+
+
+int SOUND_StopSound(unsigned int channel)
+{
+    if (channel >= 0x30) {
+        return -1;
+    }
+    IOPCommandData[0] = channel;
+    SetIOPCommand(4, 1);
+    return 0;
+}
+
+
+int NuSoundSetChannelPitch(unsigned int channel, int pitch, int stereo)
+{
+    if (stereo) {
+        if (channel >= 0x2F) {
+            return -1;
+        }
+        IOPCommandData[0] = channel;
+        IOPCommandData[1] = pitch;
+        SetIOPCommand(0x20, 2);
+        return 0;
+    }
+    if (channel < 0x30) {
+        IOPCommandData[0] = channel;
+        IOPCommandData[1] = pitch;
+        SetIOPCommand(3, 2);
+        return 0;
+    }
+    return -1;
+}
+
+
+int NuSoundGetSteroPitch(void)
+{
+    return NuSndSteroPitch;
+}
+
+
+int NuSoundStopStream(int stream)
+{
+    if (nusound_irx_loaded && stream >= 0) {
+        IOPCommandData[0] = stream;
+        SetIOPCommand(5, 1);
+        return 0;
+    }
+    return -1;
+}
+
+
+void NuSoundLocalSet(NUSOUND_FILENAME_INFO *sfx_info, int unused, int first)
+{
+    SOUND_RestoreLocalStart();
+    fileinfo_cnt = first;
+    transfer_sample_infos(sfx_info);
+    FlushIOPCommand(0);
+    SOUND_InitAdpcmLocal();
+    TransferAllSpotFX(first);
+}
+
+
+void NuSoundListener(struct nuvec_s *pos)
+{
+    NuSoundListenPos = pos;
+}
+
+
+int NuSoundKeyStatus(unsigned int channel)
+{
+    if (channel >= 0x30) {
+        return 0;
+    }
+    return SOUND_SPUKeyStatus[channel];
+}
+
+
+void NuSoundSetGlobalDat(char *dat)
+{
+    SetIOPCommandEx(0x1E, strlen(dat) + 1, dat);
+}
+
+
+void NuSoundSetLocalDat(char *dat)
+{
+    SetIOPCommandEx(0x1F, strlen(dat) + 1, dat);
+}
+
+
+int SOUND_SIFTransfer(int function, void *data, int mode)
+{
+    return sound_rpc_transfer(function, data, mode);
+}
+
+
+int SOUND_InitIOP(void)
+{
+    bind_sound_rpc();
+    return 1;
+}
+
+
+void SetIOPCommand(short command, short count)
+{
+    queue_iop_command(command, count);
+}
+
+
+void SetIOPCommandEx(short command, short size, void *data)
+{
+    if (IOP_Cnt + size + 3 >= 0x400) {
+        printf("*** Function:SetIOPCommand - IOP Buffer full ***\n");
+        return;
+    }
+    senddata[IOP_Cnt + 1] = command;
+    senddata[IOP_Cnt + 2] = (size + 1) / 2;
+    memcpy(&senddata[IOP_Cnt + 3], data, size);
+    IOP_Cnt += (size + 1) / 2 + 2;
+    senddata[0]++;
+}
+
+
+int FlushIOPCommand(int mode)
+{
+    int count;
+
+    SOUND_CopyIOPBuffer();
+    if (sceSifCheckStatRpc(&nusound_client_data.rpcd) != 0) {
+        return -1;
+    }
+    if (senddata[0] == 0) {
+        return -2;
+    }
+    sound_rpc_transfer(0, senddata, mode);
+    count = IOP_Cnt;
+    senddata[0] = 0;
+    IOP_Cnt = 0;
+    return count;
+}
+
+
+void SOUND_AllChannelEffectsOff(int core)
+{
+    IOPCommandData[0] = core;
+    queue_iop_command(0x17, 1);
+}
+
+
+void SOUND_AllChannelEffectsOn(int core)
+{
+    IOPCommandData[0] = core;
+    queue_iop_command(0x16, 1);
+}
+
+
+void SOUND_SetChannelEffectOff(int channel)
+{
+    IOPCommandData[0] = channel;
+    queue_iop_command(0x19, 1);
+}
+
+
+void SOUND_SetChannelEffectOn(int channel)
+{
+    IOPCommandData[0] = channel;
+    queue_iop_command(0x18, 1);
+}
+
+
+void SOUND_SetEffectMasterVolume(int core, int left, int right)
+{
+    IOPCommandData[0] = core;
+    IOPCommandData[1] = left;
+    IOPCommandData[2] = right;
+    queue_iop_command(0x15, 3);
+}
+
+
+void SOUND_DisableEffects(int core)
+{
+    IOPCommandData[0] = core;
+    queue_iop_command(0x14, 1);
+}
+
+
+void SOUND_EnableEffects(int core, int mode, int depth_left, int depth_right,
+                         int delay, int feedback)
+{
+    IOPCommandData[0] = core;
+    IOPCommandData[1] = mode;
+    IOPCommandData[2] = depth_left;
+    IOPCommandData[3] = depth_right;
+    IOPCommandData[4] = delay;
+    IOPCommandData[5] = feedback;
+    queue_iop_command(0x13, 6);
+}
+
+
+int SOUND_FindFreeSPUChannel(unsigned int first, unsigned int last)
+{
+    unsigned int channel;
+
+    if (first >= 0x30) {
+        return -2;
+    }
+    if (last < first || last >= 0x30) {
+        return -3;
+    }
+    for (channel = first; channel <= last; channel++) {
+        if (SOUND_SPUKeyStatus[channel] == 0) {
+            SOUND_SPUKeyStatus[channel] = 3;
+            return channel;
+        }
+    }
+    return -1;
+}
+
+
+void SOUND_SetSPUWriteAddress(unsigned int address)
+{
+    set_spu_write_address(address);
+}
+
+
+void SOUND_AllocateStreamBuffer(int stream, unsigned int address,
+                                unsigned int size)
+{
+    allocate_stream_buffer(stream, address, size);
+}
+
+
+int SOUND_PlayStream(int stream, int bank, unsigned int channel, int left,
+                     int right, int pitch, int start, int flags, int priority)
+{
+    return play_stream(stream, bank, channel, left, right, pitch, start,
+                       flags, priority);
+}
+
+
+int SOUND_PlaySFX(int sample, unsigned int channel, int left, int right,
+                  int pitch, int flags, int priority)
+{
+    if (channel >= 0x30) {
+        return -1;
+    }
+    IOPCommandData[0] = sample;
+    IOPCommandData[1] = channel;
+    left &= 0x7FFF;
+    right &= 0x7FFF;
+    IOPCommandData[2] = left;
+    IOPCommandData[3] = right;
+    IOPCommandData[4] = pitch;
+    IOPCommandData[5] = flags + (priority << 8);
+    SetIOPCommand(0, 6);
+    return 0;
+}
+
+
+void SOUND_TransferSFX(int sample, int channel)
+{
+    transfer_sfx(sample, channel);
+}
+
+
+int SOUND_SetChannelVolume(unsigned int channel, int left, int right)
+{
+    if (channel >= 0x30) {
+        return -1;
+    }
+    IOPCommandData[0] = channel;
+    IOPCommandData[1] = left;
+    IOPCommandData[2] = right;
+    SetIOPCommand(2, 3);
+    return 0;
+}
+
+
+int SOUND_SetChannelPitch(unsigned int channel, int pitch)
+{
+    if (channel >= 0x30) {
+        return -1;
+    }
+    IOPCommandData[0] = channel;
+    IOPCommandData[1] = pitch;
+    SetIOPCommand(3, 2);
+    return 0;
+}
+
+
+void SOUND_GetStatus(int request)
+{
+    request_status(request);
+}
+
+
+void SOUND_Pause(void)
+{
+    SetIOPCommand(0xA, 0);
+}
+
+
+void SOUND_Resume(void)
+{
+    SetIOPCommand(0xB, 0);
+}
+
+
+void SOUND_InitStreamData(void)
+{
+    SetIOPCommand(0xC, 0);
+}
+
+
+void SOUND_InitSPU(void)
+{
+    init_spu();
+}
+
+
+void SOUND_AddSamples(struct nusound_filename_info_s *sfx_info)
+{
+    transfer_sample_infos(sfx_info);
+    FlushIOPCommand(0);
+}
+
+
+void SOUND_SetMaxStreamLimit(int limit)
+{
+    set_max_stream_limit(limit);
+}
+
+
+void SOUND_CheckAndStartStereo(int stream, int left_channel, int right_channel)
+{
+    check_and_start_stereo(stream, left_channel, right_channel);
+}
+
+
+int SOUND_SetChannelPitchStereo(unsigned int channel, int pitch)
+{
+    if (channel >= 0x2F) {
+        return -1;
+    }
+    IOPCommandData[0] = channel;
+    IOPCommandData[1] = pitch;
+    SetIOPCommand(0x20, 2);
+    return 0;
+}
+
+
+void SOUND_CloseStreamBuffer(int stream)
+{
+    IOPCommandData[0] = stream;
+    SetIOPCommand(0xF, 1);
+}
+
+
+void NuSoundInitLoopInfo(void)
+{
+    int i;
+
+    for (i = 0; i < 8; i++) {
+        NuSndLoopInfo[i].pos = 0;
+        NuSndLoopInfo[i].channel = i + 0x18;
+        NuSndLoopInfo[i].timer = 0;
+        NuSndLoopInfo[i].playing = 0;
+    }
+}
+
+
+int NuSoundFindFree(int channel)
+{
+    return find_free_channel(channel);
+}
+
+
+NuSoundLoopInfo *NuSoundFindLoopInfo(struct nuvec_s *pos)
+{
+    NuSoundLoopInfo *info;
+    int free;
+    int i;
+
+    free = -1;
+    for (i = 0; i < 8; i++) {
+        info = &NuSndLoopInfo[i];
+        if (info->timer == 0) {
+            free = i;
+        }
+        if (info->pos == pos) {
+            return info;
+        }
+    }
+    if (free == -1) {
+        return 0;
+    }
+    NuSndLoopInfo[free].pos = pos;
+    NuSndLoopInfo[free].playing = 0;
+    return &NuSndLoopInfo[free];
+}

@@ -1,0 +1,31 @@
+--- a/src/game/main.c
++++ b/src/game/main.c
+@@ -1529,7 +1529,12 @@ s32 BGLoadCutMovie(s32 movie)
+     bg_cutmovie_id = movie;
+     BGLoadStart(BGLoadCutScene);
+     done = 0;
++#ifdef NW_HOST
++    /* No loading screen before a cutscene: the screen stays black and the loop ends once the load does. */
++    fade_rate = 0;
++#else
+     fade_rate = -10;
++#endif
+     fadeval = 0xFF;
+     NuVpSetSize(PS2_REZ_W << 4, PS2_REZ_H << 4);
+ 
+@@ -1540,6 +1545,7 @@ s32 BGLoadCutMovie(s32 movie)
+         NuCameraSet(pNuCam);
+         if (NuRndrBeginScene(-1) != 0) {
+             NuRndrClear(3, 0, 1.0f);
++#ifndef NW_HOST
+             TimeTunnelRender();
+             if (font3d_scene != 0 && font3d_initialised != 0) {
+                 pNuCam->mtx = numtx_identity;
+@@ -1551,6 +1557,7 @@ s32 BGLoadCutMovie(s32 movie)
+                 }
+                 DrawGameMessage(tLOADING[Game.language], mg_frame, 0.8f);
+             }
++#endif
+             UpdateFade();
+             DrawFade();
+             UpdateTimer(&GameTimer);

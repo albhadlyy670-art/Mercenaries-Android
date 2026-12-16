@@ -1,0 +1,188 @@
+# treatment: compile | editor (stubs unless built with the editor) | hle | replace | dead (stubs) | shim
+# override/keep: globs NuWorld defines instead of the decomp (without a NuWorld definition: a stub)
+# wrap: the decomp C stays as <name>__retail (<unit>.retail.h); NuWorld's <name> takes every call
+# expose: file statics made global; a static function is exposed before it is wrapped
+# runtime: globs of an editor unit that retail calls outside the editor, compiled in every build
+# called: stubs of an editor or dead unit behind guards retail never passes; any other call into one is an error
+# Overrides marked "dead": code retail never reaches whose C does not build for the host.
+
+schema = 1
+
+[units]
+"nucore/nufile" = { treatment = "compile", override = ["NuDat*"], keep = ["NuDatOpen", "NuDatSet"] }
+"nucore/nufpar" = { treatment = "compile" }
+# NuErrorProlog: the file and line NuErrorFunction prints are nuerror.c statics
+"nucore/nuerror" = { treatment = "compile", override = ["NuErrorProlog", "NuErrorFunction"] }
+"nucore/numem" = { treatment = "compile" }
+"nucore/numemblk" = { treatment = "compile" }
+"nucore/numemhi" = { treatment = "compile" }
+"nucore/nulist" = { treatment = "compile" }
+"nucore/nustring" = { treatment = "compile" }
+"nucore/asmmem" = { treatment = "hle" }
+"nucore/rnc" = { treatment = "compile", override = ["NuPPLoadBuffer"] }
+
+"numath/nuvec" = { treatment = "compile", override = ["NuVecNorm"] }
+"numath/nuvec4" = { treatment = "compile" }
+"numath/numtx" = { treatment = "compile" }
+"numath/nutrig" = { treatment = "compile", override = ["NuTrigInit"] }
+"numath/nufloat" = { treatment = "compile" }
+"numath/nuquat" = { treatment = "compile" }
+"numath/nuplane" = { treatment = "compile" }
+"numath/numtxvu0" = { treatment = "hle" }
+"numath/nuvecvu0" = { treatment = "hle" }
+"numath/nuplnvu0" = { treatment = "hle" }
+"numath/nurand" = { treatment = "compile" }
+"numath/nupatch" = { treatment = "compile" }
+"numath/numath" = { treatment = "hle" }
+
+"nu3d/nustream" = { treatment = "compile", override = ["*"], keep = ["NuRndrStreamResetStream", "NuRndrSwapStreamBuffers",
+    "NuRndrSetGlobalAlpha", "NuRndrStreamSetDirectionalLights", "NuRndrStreamSetAmbientLight"], expose = [
+    "rndrstream_buffid"] }
+"nu3d/nucamera" = { treatment = "compile" }
+"nu3d/nucamvu0" = { treatment = "hle" }
+"nu3d/nuvport" = { treatment = "compile" }
+"nu3d/nugobj" = { treatment = "compile" }
+"nu3d/nunode" = { treatment = "compile" }
+# nugscn defines a global ReadNuIFFGeomVtx too; dead: NuNodeRead, ReadNuIFFTextureSet
+"nu3d/nuscene" = { treatment = "compile", override = ["NuNodeRead", "ReadNuIFFTextureSet"], rename = { ReadNuIFFGeomVtx = "ReadNuIFFGeomVtx__nuscene" } }
+"nu3d/numtl" = { treatment = "compile", override = ["CreateStateBlock", "NuMtlBuildRenderList"], wrap = ["NuMtlRelease"] }
+"nu3d/nutex" = { treatment = "compile", override = ["NuTexCreateNative"], expose = ["tinfo", "tpid", "tex_allocmax"] }
+# NuRndrFxCode's Z-byte light passes are unreachable here (depth CLUTs instead).
+"nu3d/nurndr" = { treatment = "compile", override = ["*"], keep = ["NuHGobjEval*", "ClipLinePoint", "NuRndrEndScene",
+    "NuRndrEndSceneEx", "NuHGobjRndrMtx", "NuRndrSplineSearch", "NuRndrInitWorld", "NuRndrShadowInit",
+    "NuRndrShadowOnOff", "NuRndrAddShadow", "NuRndrAnglesZX", "NuRndrAddFootPrint", "NuRndrAddWaterRipple",
+    "NuRndrWaterRippleUpdate", "NuRndrWaterLevelTint", "NuRndrShadPolys", "NuRndrWaterRip", "NuRndrFx", "NuRndrClose",
+    "NuRndrShadowStencil", "NuRndrShadowDirCol", "RotateCyl", "DeRotateVectorAngles", "NuRndrFog*", "NuRndrLine3dDbg*",
+    "NuRndrTest", "NuRndrQuad3d", "NuRndrStarfield"], wrap = ["NuHGobjEval"] }
+"nu3d/nufont" = { treatment = "compile" }
+"nu3d/nulight" = { treatment = "compile", override = ["NuLightHaze", "NuLightPolyHaze", "NuLightFogDraw",
+    "NuLgtArcLaserDraw", "NuLightProcessSpot", "NuLightFxSetup"] }
+# *FixPtrs (an int base): done by NuAnimDataLoadBuff and NuGCutSceneLoad; curve evaluators: src/hle/nuanim.c
+"nu3d/nuanim" = { treatment = "compile", override = ["NuAnimDataLoadBuff", "NuAnimDataFixPtrs", "NuAnimData2FixPtrs",
+    "NuAnimCurveCalcVal2", "NuAnimCurve2CalcVal"], expose = ["isBitCountTable"] }
+# dead: the CvtNuIFF* converter path, NuGScnDuplicate (sceneman), the Read*Set helpers of NuGScnLoadFix
+"nu3d/nugscn" = { treatment = "compile", override = ["NuGScnLoad", "NuGScnLoadFix", "ReadObjSet", "ReadAnimationLibrary",
+    "CvtNuIFF*", "CvtNodes", "MakeFaceOnDma", "NuGScnConvertScene", "NuGScnSetTmpWkspc", "NuGScnDuplicate", "NuNodeRead",
+    "ReadNuIFFTexAnimSet", "ReadTextureSet", "ReadMaterialSet", "ReadTexAnimSet", "ReadSplineSet"] }
+"nu3d/asmstrm" = { treatment = "hle" }
+# NuGHGFixupGobj (an int base): done by NuGHGRead; NuHGobjDestroy frees the port's records; the rest is dead
+"nu3d/nuhgobj" = { treatment = "compile", override = ["NuGHGRead", "NuGHGFixupGobj", "NuHGobjDestroy", "NuGHGWrite*",
+    "ReadNuIFFCollideData"] }
+# called: from .nus/.hgo readers the PS2 never calls; NuPs2DestroyRenderStream leaves the port's meshes to their scene
+"nu3d/nucvtgeo" = { treatment = "dead", override = ["NuPs2DestroyRenderStream"], called = ["NuPs2CreateRenderStream",
+    "NuPs2CreateFaceOn"] }
+# NuCvtSknInstFix: done by NuGHGRead's skin DMA decode
+"nu3d/nucvtskn" = { treatment = "dead", called = ["NuPs2CreateSkin"] }
+"nu3d/asmgobj" = { treatment = "hle" }
+"nu3d/nutexanm" = { treatment = "compile" }
+"nu3d/nufpatch" = { treatment = "dead" }
+"nu3d/nutexcmp" = { treatment = "dead" }
+"nu3d/nuwater" = { treatment = "compile", override = ["animateWater", "animateWaterTables"], expose = [
+    "nwater_mtl", "nwater_tables", "water_mtls", "water_mtl_tables", "water_table"] }
+"nu3d/bitconv" = { treatment = "compile" }
+
+"nups2/ps2txtr" = { treatment = "replace" }
+# No memory card (port/saves.h): NuMc* has neither C nor a stub
+"nups2/ps2video" = { treatment = "replace", drop = ["NuMc*"] }
+"nups2/vu1man" = { treatment = "replace" }
+"nups2/ps2dma" = { treatment = "replace" }
+"nups2/ps2ctl" = { treatment = "compile" }
+"nups2/ptl" = { treatment = "replace" }
+"nups2/asmdma" = { treatment = "replace" }
+"nups2/clipping" = { treatment = "compile" }
+
+"gamelib/terrain" = { treatment = "compile", override = ["ReadTerrain"], wrap = ["NewTerrainScaleY", "TerrainImpact",
+    "HitWallSpline"] }
+"gamelib/debris" = { treatment = "compile", wrap = ["DebrisCollisionCheck", "DebrisDraw"] }
+"gamelib/edptl" = { treatment = "editor", runtime = ["ParticleReset", "edppDestroyAll*",
+    "edppRegisterPointerToGameCharLocation", "edppLoadEffects", "edppMergeEffects", "edppRestartAllEffectsInLevel",
+    "FileLoadSingleEffectType", "UpdateTotalPtls", "TidyAllEffects", "edppDetermineNearest"], drop = ["*MemCard*"] }
+"gamelib/edobj" = { treatment = "editor", runtime = ["edobjUpdateObjects", "edobjRenderObjects", "edobjRenderCutoffTest",
+    "edobjDetermineNearestObject", "edobjConvertPathToAnim", "edobjSoundDestroy", "edobjParticleDestroy",
+    "edobjFileLoadObjects", "edobjResetAnimsToZero", "edobjRegisterBaseScene", "edobjObjectReset", "edobjLookupInstance*",
+    "edobjPlayerObjectDistance"] }
+"gamelib/glutils" = { treatment = "compile" }
+"gamelib/edanim" = { treatment = "editor", runtime = ["edanimUpdateObjects", "edanimDetermineNearestAnim",
+    "edanimSoundDestroy", "edanimParticleDestroy", "edanimFileLoad", "edanimLookupInstanceIndex",
+    "edanimRegisterBaseScene", "edanimLookupSpecial", "edanimParamReset"], drop = ["edanimcb*MCTB*"] }
+"gamelib/edbits" = { treatment = "compile", wrap = ["edbitsSoundPlay"] }
+"gamelib/edfile" = { treatment = "compile", drop = ["EdFile*MemCard"] }
+"gamelib/specterr" = { treatment = "compile" }
+# The memory card: NuWorld saves natively (port/saves.h, port/patches/97-native-saves)
+"gamelib/saveload" = { treatment = "dead", drop = ["*"] }
+# The *FixPtrs (an int base) are done by the port's NuGCutSceneLoad
+"gamelib/gcutscn" = { treatment = "compile", override = ["NuGCutSceneLoad", "NuGCut*SysFixPtrs",
+                      "StateAnimFixPtrs"], wrap = ["NuGCutSceneFixUp"] }
+# dead: NuTriggerSysLoad, called only by sceneman's NuSceneDataLoad; the disc has no .trg
+"gamelib/trigger" = { treatment = "compile", override = ["NuTriggerSysLoad"] }
+# called: from the trigger systems, which only sceneman creates
+"gamelib/sceneman" = { treatment = "dead", called = ["NuSceneInstanceRunScript"] }
+"gamelib/nubridge" = { treatment = "compile", override = ["NuBridgeStreamRope"] }
+"gamelib/nuwind" = { treatment = "compile" }
+"gamelib/edgra" = { treatment = "editor", runtime = ["edgraInitAllClumps", "edgraDetermineNearestClump", "edgraFileLoad",
+    "edgraClumpsReset"] }
+
+# called: behind editor_active
+"edtools/edmain" = { treatment = "editor", runtime = ["edmainRegisterLocVec", "edmainQueryLocVec"], called = [
+    "edmainProcess", "edmainRender"] }
+"edtools/edui" = { treatment = "editor" }
+"edtools/edcam" = { treatment = "editor" }
+
+"nusound/nusound" = { treatment = "compile" }
+
+"game/main" = { treatment = "compile", rename = { main = "nw_game_main" }, wrap = ["MiniGameReset", "MiniGame",
+    "MiniGameRender", "MiniGameRenderScore", "DoInput", "DrawFade", "DrawWorld"] }
+"game/particle" = { treatment = "compile" }
+"game/listman" = { treatment = "compile" }
+"game/creature" = { treatment = "compile", wrap = ["CloseCreatures", "DrawCreatures", "LoadCharacterModels",
+    "MovePlayer", "PlayerStartPos"] }
+"game/inst" = { treatment = "compile" }
+"game/camera" = { treatment = "compile", wrap = ["InitRails", "MoveGameCamera"] }
+"game/game" = { treatment = "compile", wrap = ["CheckFinish", "DefaultTimeTrialNames", "DrawMenu", "DrawMenuEntry",
+    "DrawMenuEntry2", "DrawNameInputTable", "DrawTransporters", "GetMenuInfo", "HitWumpa", "HubDrawItems",
+    "InitObjectTable", "NewGame", "NewLevelTime", "ProcMenu", "SeekRot", "StartTimeTrial",
+    "UpdateWumpa"], expose = ["dme_sx"] }
+"game/crate" = { treatment = "compile", override = ["AddQuad3DrotXYZ"] }
+"game/game_obj" = { treatment = "compile", wrap = ["MoveLoopXZ", "PlayerCreatureCollisions", "ObjectRotation",
+    "UpdateProjectiles", "AddProjectile", "WumpaCollisions", "PickupItem", "CrateCollisions"] }
+"game/visi" = { treatment = "compile" }
+"game/vehicle" = { treatment = "compile", wrap = ["BossBar", "ProcessMovementAtlas", "ControlGlider", "DrawGlider",
+    "ProcessGliderMovement", "ProcessGliderMovementWB", "GliderFire", "DrawTorpedoTarget", "CollideGliderBullets",
+    "MoveGlider", "ProcessSatellite", "ProcessSpaceStation", "GliderBulletsHitThings"] }
+"game/vehsupp" = { treatment = "compile" }
+"game/vehterr" = { treatment = "compile" }
+"game/jeep" = { treatment = "compile" }
+"game/edcrate" = { treatment = "editor", drop = ["edcrtcb*MemCard*"] }
+"game/ai" = { treatment = "compile", wrap = ["MoveCreature"], expose = ["crunchtime_attack_phase"] }
+"game/edwumpa" = { treatment = "editor" }
+"game/edai" = { treatment = "editor" }
+"game/font3d" = { treatment = "compile", override = ["Text3D"] }
+"game/glass" = { treatment = "compile" }
+"game/panel" = { treatment = "compile", wrap = ["DrawGameMessage", "DrawPanelDebris", "DrawPanel3DTempCharacter",
+    "ResetPanelDebris", "DrawPanel"] }
+"game/text" = { treatment = "compile", override = ["NewLanguage"] }
+"game/edlight" = { treatment = "editor" }
+"game/lights" = { treatment = "compile" }
+"game/deb3" = { treatment = "compile" }
+"game/shadcom" = { treatment = "compile", override = ["ShadRndr", "ShadDataLoad"], expose = ["palids"] }
+"game/visidat" = { treatment = "compile" }
+"game/cloudfx" = { treatment = "compile", override = ["cloudRender"] }
+"game/sfx" = { treatment = "compile" }
+"game/move" = { treatment = "compile", wrap = ["AnimateCOCO", "AnimateCRASH", "MoveCOCO", "MoveCRASH", "MoveMECH",
+    "MoveSUBMARINE"] }
+"game/chase" = { treatment = "compile", wrap = ["UpdateChase"] }
+# NuWorld's saves draw the slots (port/savemenu.c); the card's load and save requests are gone
+"game/loadsave" = { treatment = "replace", drop = ["UpdateSaveSlots", "loadsaveCallEachFrame", "LoadGameSlots", "SaveGameSlots"] }
+"game/bgload" = { treatment = "compile" }
+"game/cut" = { treatment = "compile", expose = ["cutworldix", "CutInst", "ghg_insts", "ghg_inst_count"], wrap = [
+               "StartCutMovie", "SetCutMovieRate", "AppCutSceneCharacterRender", "GetSpaceCut"] }
+"game/bug" = { treatment = "compile" }
+"game/game_deb" = { treatment = "compile" }
+"game/credits" = { treatment = "compile", wrap = ["InitCredits"] }
+"game/vu" = { treatment = "replace" }
+
+# sdk: fdlibm and rand are built for the host (same libm everywhere, PS2 RAND_MAX)
+"sdk/*" = { treatment = "shim" }
+"sdk/sce/libmc" = { treatment = "dead", drop = ["*"] }
+"sdk/newlib/libm/*" = { treatment = "compile" }
+"sdk/newlib/libc/stdlib/rand" = { treatment = "compile" }

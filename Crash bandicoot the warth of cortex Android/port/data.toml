@@ -1,0 +1,36 @@
+schema = 1
+
+# Roots NuWorld defines itself (src/shim, src/port), left out of the image.
+[owned]
+"_gp" = "EE linker symbol: bgload passes &_gp as the loader thread's gp register; the host never reads it"
+"_impure_ptr" = "newlib reent block (src/shim/libc.c): retail impure_data holds an SDK code pointer (_cleanup_r)"
+"nw_wide" = "the widescreen view (src/port/wide.c) the NW_WIDE seams read; retail has none"
+"nw_hz" = "the game logic's rate (src/port/hz.c) the NW_HZ seams read; retail has none"
+"nw_rev" = "the revision (src/port/rev.c) the NW_REV seams read; retail has none"
+
+# Roots plain in one unit and with pointer slots in another, accepted with a reason.
+[conflicts]
+
+# Overridden functions whose data stays in the image for NuWorld's copy.
+[reads]
+"Text3D" = "src/port/font3d.c is retail's Text3D with the button prompts; it reads the same font tables"
+
+# Mirror roots that are not zero in retail, for the other discs (--check-data proves them).
+[seeds]
+"__infinity" = "000000000000f07f"
+"__fdlib_version" = "01000000"
+"glb_amb_error_flag" = "ffffffff"
+"glb_dir_error_flag" = "ffffffff"
+
+# Where another disc's boot ELF holds each C definition with retail's bytes.
+[discs."PAL v2.01"]
+"ariel16_fnt" = 0x002e66d8
+"ariel16_bmp" = 0x002e6f78
+
+[discs."USA v1.01"]
+"ariel16_fnt" = 0x002dfcd8
+"ariel16_bmp" = 0x002e0578
+
+[discs."USA v1.00"]
+"ariel16_fnt" = 0x002e4558
+"ariel16_bmp" = 0x002e4df8

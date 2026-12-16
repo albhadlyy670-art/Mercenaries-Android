@@ -1,0 +1,66 @@
+--- a/src/nu3d/nulight.c
++++ b/src/nu3d/nulight.c
+@@ -886,8 +886,8 @@ inline void *NuLightSprDmaOpen(int count) {
+ 
+     NuLgtBuff = (u32 *)vpDmaTag_RetEx(start, 0x10000000, 0x50000000) - 1;
+     NuLgtBuff = vtBeginDirect(NuLgtBuff, 0);
+-    *((u64 *)NuLgtBuff)++ = (u64)(count | 0x8000) | ((u64)0x64034000 << 32);
+-    *((u64 *)NuLgtBuff)++ = 0x525210;
++    NW_PUT(u64, NuLgtBuff, (u64)(count | 0x8000) | ((u64)0x64034000 << 32));
++    NW_PUT(u64, NuLgtBuff, 0x525210);
+     return start;
+ }
+ 
+@@ -902,19 +902,19 @@ inline void NuLightSprMake(int x, int y, int width, int height, int colour, int
+                            float u0, float v0, float u1, float v1) {
+     x += (PS2_VCNTR_X - (PS2_REZ_W >> 1)) << 4;
+     y += (PS2_VCNTR_Y - (PS2_REZ_H >> 1)) << 4;
+-    *((u64 *)NuLgtBuff)++ = 6;
+-    *((int *)NuLgtBuff)++ = colour;
+-    *((float *)NuLgtBuff)++ = 1.0f;
+-    *((float *)NuLgtBuff)++ = u0;
+-    *((float *)NuLgtBuff)++ = v0;
+-    *((short *)NuLgtBuff)++ = x;
+-    *((short *)NuLgtBuff)++ = y;
+-    *((int *)NuLgtBuff)++ = z;
+-    *((float *)NuLgtBuff)++ = u1;
+-    *((float *)NuLgtBuff)++ = v1;
+-    *((short *)NuLgtBuff)++ = x + width;
+-    *((short *)NuLgtBuff)++ = y + height;
+-    *((int *)NuLgtBuff)++ = z;
++    NW_PUT(u64, NuLgtBuff, 6);
++    NW_PUT(int, NuLgtBuff, colour);
++    NW_PUT(float, NuLgtBuff, 1.0f);
++    NW_PUT(float, NuLgtBuff, u0);
++    NW_PUT(float, NuLgtBuff, v0);
++    NW_PUT(short, NuLgtBuff, x);
++    NW_PUT(short, NuLgtBuff, y);
++    NW_PUT(int, NuLgtBuff, z);
++    NW_PUT(float, NuLgtBuff, u1);
++    NW_PUT(float, NuLgtBuff, v1);
++    NW_PUT(short, NuLgtBuff, x + width);
++    NW_PUT(short, NuLgtBuff, y + height);
++    NW_PUT(int, NuLgtBuff, z);
+ }
+ 
+ 
+@@ -975,14 +975,14 @@ void NuLigthSetModeMask(int tex, int zpsm, int fbmsk, int zmsk) {
+     rndrstream_3d->ptr.u32 = gsBeginGifPacket(rndrstream_3d->ptr.u32, 0, 1, 0, 0, 0, 1, 0xE);
+     zbp = NuTexGetTextAddr(tex);
+     if (zbp) {
+-        *((u64 *)rndrstream_3d->ptr.u32)++ = (zbp >> 5) | (u64)zpsm << 24 | (u64)zmsk << 32;
+-        *((u64 *)rndrstream_3d->ptr.u32)++ = 0x4E;
++        NW_PUT(u64, rndrstream_3d->ptr.u32, (zbp >> 5) | (u64)zpsm << 24 | (u64)zmsk << 32);
++        NW_PUT(u64, rndrstream_3d->ptr.u32, 0x4E);
+     }
+-    *((u64 *)rndrstream_3d->ptr.u32)++ = (int)(cur_rt & 0x1FF)
++    NW_PUT(u64, rndrstream_3d->ptr.u32, (int)(cur_rt & 0x1FF)
+                                      | (int)((cur_rt >> 16) & 0x3F) << 16
+                                      | (int)((cur_rt >> 24) & 0x3F) << 24
+-                                     | (u64)fbmsk << 32;
+-    *((u64 *)rndrstream_3d->ptr.u32)++ = 0x4C;
++                                     | (u64)fbmsk << 32);
++    NW_PUT(u64, rndrstream_3d->ptr.u32, 0x4C);
+     rndrstream_3d->ptr.u32 = gsCloseGifPacket(rndrstream_3d->ptr.u32);
+     rndrstream_3d->ptr.u32 = vtCloseDirect(rndrstream_3d->ptr.u32);
+     rndrstream_3d->ptr.u32 = vpDmaTag_Close(rndrstream_3d->ptr.u32);
