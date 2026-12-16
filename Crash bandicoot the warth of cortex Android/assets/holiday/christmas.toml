@@ -1,0 +1,22 @@
+from = "12-01"
+to = "12-31"
+level = "hub"
+
+[snow]
+layers = 10
+flakes = 512
+range_milli = 15000
+size_milli = 512000
+density_milli = 64000
+fall_milli = 5
+sway_milli = 2
+colour = 0xFFFFFF
+
+[menu]
+select = [0xE0202A, 0x2CC048, 0xFFF040]
+
+[props]
+blink = ["bulb_red", "bulb_green", "bulb_yellow", "bulb_blue"]
+blink_ms = 800
+lit = 2
+dim_percent = 30

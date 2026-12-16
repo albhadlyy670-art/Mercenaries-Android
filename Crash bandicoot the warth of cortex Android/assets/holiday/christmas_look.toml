@@ -1,0 +1,14 @@
+keep = ["machine", "worlds", "pictures", "screens"]
+dark_gain = 0
+dark_floor = 255
+dark_tint = [100, 100, 100]
+dark_keep = 20
+grey_vertices = false
+worlds = [0x2A3C6E, 0x24366A, 0x2A3C6E, 0x24366A, 0x2A3C6E]
+glow_gain = 100
+hub = 0x000000
+room_light = 0
+logo = false
+relics_only = false
+pedestals = false
+mark_rock = 0
