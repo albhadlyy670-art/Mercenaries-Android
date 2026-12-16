@@ -591,6 +591,7 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
     }
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     g_presents++;
+    { static std::atomic<int> _sw{0}; if (_sw.fetch_add(1, std::memory_order_relaxed) < 200 || _sw.load() % 60 == 0) LOGR("d3d: swap #%u", g_presents); }  // GALLEON-SWAP-LOG
     // the kept display is shown until the title presents its own
     kernel::SetSavedDataAddress(0);
     ApplyPendingGamma();

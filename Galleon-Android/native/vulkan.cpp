@@ -3412,7 +3412,7 @@ void VulkanBackend::RecordLate(uint32_t data) {
 // the swap chain made again when Android gave a new window, the size or vsync changed; the surface too when the
 // window is new, lost, or could not be made last time. false: nothing to show on, the frame is dropped
 bool VulkanBackend::AcquireImage(uint32_t& index) {
-    if (!host::Foreground()) return false;
+    if (!host::Foreground()) { LOGR("vulkan: acquire skip (bg)"); return false; }  // GALLEON-ACQ-LOG
     if (!surface_ || surface_lost_ || host::SurfaceEpoch() != surface_epoch_) {
         if (surface_) LOGI("vulkan: new surface (%s)", surface_lost_ ? "lost" : "new window");
         DestroySwapchain();
@@ -3434,13 +3434,15 @@ bool VulkanBackend::AcquireImage(uint32_t& index) {
         // suboptimal is left alone: Android says so every frame on a turned screen, where only the compositor's
         // rotation differs, and making the chain again each frame freed images the GPU was still drawing (Mali)
         if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) return true;
-        if (r == VK_TIMEOUT || r == VK_NOT_READY) return false;
+        if (r == VK_TIMEOUT || r == VK_NOT_READY) { LOGR("vulkan: acquire timeout r=%d", int(r)); return false; }  // GALLEON-ACQ-LOG
         if (r == VK_ERROR_SURFACE_LOST_KHR) {
             surface_lost_ = true;
+            LOGR("vulkan: acquire surface lost");  // GALLEON-ACQ-LOG
             return false;
         }
-        if (r != VK_ERROR_OUT_OF_DATE_KHR || !CreateSwapchain()) return false;
+        if (r != VK_ERROR_OUT_OF_DATE_KHR || !CreateSwapchain()) { LOGR("vulkan: acquire fail r=%d", int(r)); return false; }  // GALLEON-ACQ-LOG
     }
+    LOGR("vulkan: acquire exhausted");  // GALLEON-ACQ-LOG
     return false;
 }
 
@@ -3645,6 +3647,7 @@ void VulkanBackend::SavePipelineCache() {
 }
 
 void VulkanBackend::Present(const Surface& front) {
+    { static std::atomic<int> _p{0}; if (_p.fetch_add(1, std::memory_order_relaxed) < 200 || _p.load() % 120 == 0) LOGR("vulkan: present #%u shown_prev", _p.load()); }  // GALLEON-PRES-LOG
     Target* t = EnsureTarget(front, false);
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (ramp_dirty_) UploadGammaRamp();
@@ -3690,7 +3693,11 @@ void VulkanBackend::Present(const Surface& front) {
 }
 
 // the slot is not reused before the caller's wait: the title runs at most one present ahead
-void VulkanBackend::WaitGpuFrame(uint64_t n) { WaitValue(present_value_[n % (kFrames + 1)].load()); }
+void VulkanBackend::WaitGpuFrame(uint64_t n) {
+    uint64_t v = present_value_[n % (kFrames + 1)].load();
+    LOGR("vulkan: WaitGpuFrame n=%llu v=%llu", (unsigned long long)n, (unsigned long long)v);  // GALLEON-WAIT-LOG
+    WaitValue(v);
+}
 
 VulkanBackend* g_vulkan = nullptr;
 
