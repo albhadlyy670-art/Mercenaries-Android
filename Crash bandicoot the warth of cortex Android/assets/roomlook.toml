@@ -1,0 +1,13 @@
+keep = ["worlds", "pictures", "screens"]
+dark_gain = 130
+dark_floor = 14
+dark_tint = [100, 100, 100]
+grey_vertices = true
+worlds = [0xC9814A, 0x0090FF, 0xFF4510, 0xBFF4FF, 0x3BFF14]
+glow_gain = 130
+hub = 0x05060F
+room_light = 90
+logo = true
+relics_only = true
+pedestals = true
+mark_rock = 85
