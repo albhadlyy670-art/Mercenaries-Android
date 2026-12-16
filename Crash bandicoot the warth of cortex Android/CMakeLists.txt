@@ -20,6 +20,11 @@ option(NUWORLD_FUZZ "Build the libFuzzer targets for the VFS readers and the loa
 option(NUWORLD_SANITIZE "Build the port, the decomp and the tests with ASan and UBSan (clang)" OFF)
 set(NUWORLD_TAG "BETA" CACHE STRING "Release tag in the build ID (empty for a release without one)")
 
+if(ANDROID)
+  # The NDK toolchain passes -Werror=format-security; the decomp's sprintf(buf, format) calls trip it.
+  add_compile_options(-Wno-format-security)
+endif()
+
 if(CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
   set(NW_MSVC_ABI ON)
   set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
