@@ -432,7 +432,8 @@ bool Renderer::createRenderPasses(VkFormat format) {
         att.samples = VK_SAMPLE_COUNT_1_BIT;
         att.loadOp = load;
         att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        att.stencilLoadOp = att.stencilStoreOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         att.initialLayout = initial;
         att.finalLayout = final;
         VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};

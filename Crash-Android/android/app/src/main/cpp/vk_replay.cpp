@@ -218,7 +218,7 @@ void Renderer::replay(const std::vector<psx::GpuCmd>& cmds, const std::vector<st
             pushQuad(x0 - 1, y0 - 1, x0 + w + 1, y0 + h + 1, 0x000000);
             pushQuad(x0, y0, x0 + w, y0 + h, 0x20182C);
             for (size_t i = 0; i < s.size(); ++i) {
-                const uint8_t* g = glyph5x7(s[i]);
+                const uint8_t* g = psx::glyph5x7(s[i]);
                 for (int row = 0; row < 7; ++row)
                     for (int col = 0; col < 5; ++col)
                         if ((g[row] >> (4 - col)) & 1) {
