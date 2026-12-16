@@ -20,7 +20,8 @@ object NativeBridge {
 
     @JvmStatic external fun init(assets: AssetManager)
     @JvmStatic external fun installedReleases(root: String): Int            // bit 0 American (NTSC-U), bit 1 European (PAL)
-    @JvmStatic external fun importDisc(path: String, root: String, expect: Int, progress: Progress?): String   // "" = done
+    @JvmStatic external fun importDisc(path: String, root: String, expect: Int, progress: Progress?): String                 // "OK\t<id>\t<files>\t<bytes>" or "ERR\t<msg>"
+    @JvmStatic external fun importDiscFd(fd: Int, root: String, expect: Int, displayName: String, progress: Progress?): String   // same, or "FALLBACK\t<reason>"
     @JvmStatic external fun startGame(
         root: String, region: String, scale: Int, online: Boolean, name: String, room: String, password: String,
         rendezvous: String, directory: String, seedsCsv: String, joinViaDirectory: Boolean,

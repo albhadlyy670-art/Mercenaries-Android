@@ -1,17 +1,20 @@
 package com.cb2.online
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.os.ParcelFileDescriptor
-import android.provider.OpenableColumns
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.InputDevice
@@ -32,9 +35,8 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
-import androidx.documentfile.provider.DocumentFile
 import java.io.File
-import java.io.FileOutputStream
+import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
@@ -44,9 +46,12 @@ import kotlin.concurrent.thread
 class MainActivity : Activity(), SurfaceHolder.Callback, NativeBridge.ExitListener {
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("cb2", MODE_PRIVATE) }
+    private val importer by lazy { GameImporter(this) }
     private lateinit var content: FrameLayout
     private var surfaceView: SurfaceView? = null
     private var inGame = false
+    private var importing = false
+    private var inBrowser = false
     private var browsing = false
     private var roomsList: LinearLayout? = null
     private var importWanted = 0          // 0 any release, 1 American, 2 European: what the next picked file is expected to be
@@ -59,6 +64,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback, NativeBridge.ExitListen
 
     private val reqDisc = 101
     private val reqFolder = 102
+    private val reqGetContent = 103
+    private val reqStorage = 104
+    private val reqStoragePerm = 105
 
     // ------------------------------------------------------------------------------------------------ life cycle
 
@@ -70,6 +78,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, NativeBridge.ExitListen
         content.setBackgroundColor(BG)
         setContentView(content)
         hideSystemBars()
+        thread { importer.cleanupTemp() }
         showHome()
     }
 
@@ -116,6 +125,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, NativeBridge.ExitListen
     private fun screen(build: LinearLayout.() -> Unit) {
         stopBrowsing()
         roomsList = null
+        inBrowser = false
         content.removeAllViews()
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
@@ -174,16 +184,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback, NativeBridge.ExitListen
 
     private fun showHome() {
         val installed = NativeBridge.installedReleases(rootDir)
-        if (installed == 0) { showSetup(); return }
+        if (installed == 0) { showSetup(resetRegion = true); return }
         screen {
             title("Crash Bandicoot 2 Online")
             label("Vulkan 1.1 build for Android", 13f, DIM)
+            val saved = prefs.getString("region", "") ?: ""
+            val activePal = if (installed == 3) saved != "ntsc" else installed == 2
             if (installed == 3) {
-                label("Release")
-                val saved = prefs.getString("region", "") ?: ""
+                label("Release to play")
                 val row = LinearLayout(context)
                 row.orientation = LinearLayout.HORIZONTAL
-                for ((text, value) in listOf("Automatic" to "", "American (NTSC-U)" to "ntsc", "European (PAL)" to "pal")) {
+                for ((text, value) in listOf("Automatic (PAL)" to "", "American (USA)" to "ntsc", "European (PAL)" to "pal")) {
                     val b = Button(context).apply {
                         this.text = text; isAllCaps = false; setTextColor(Color.WHITE)
                         setBackgroundColor(if (saved == value) ORANGE_DARK else BUTTON)
@@ -193,12 +204,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback, NativeBridge.ExitListen
                 }
                 addView(row)
             } else {
-                label(if (installed == 1) "Installed: American release (NTSC-U)" else "Installed: European release (PAL)", 14f, DIM)
+                label(if (installed == 1) "Installed: American (USA / NTSC-U)" else "Installed: European (PAL)", 14f, DIM)
             }
-            button("Play (offline)") { launchGame(online = false) }
-            button("Play online") { showOnline() }
+            val activeLabel = if (activePal) "European (PAL)" else "American (USA)"
+            button("Play offline — $activeLabel") { launchGame(online = false) }
+            button("Play online — $activeLabel") { showOnline() }
             button("Settings") { showSettings() }
-            button(if (installed == 3) "Import a game disc again" else "Import another release") { showSetup() }
+            button(if (installed == 3) "Manage / import game files" else "Import another release") { showSetup(resetRegion = true) }
             label("This app does not contain the game. It runs your own copy of Crash Bandicoot 2.", 12f, DIM)
         }
     }
@@ -254,128 +266,304 @@ class MainActivity : Activity(), SurfaceHolder.Callback, NativeBridge.ExitListen
 
     private var importStatus: TextView? = null
     private var importBar: ProgressBar? = null
+    private val importControls = ArrayList<View>()
 
-    private fun showSetup() {
+    private fun showSetup(resetRegion: Boolean = false) {
+        if (resetRegion && !importing) importWanted = 0
+        importControls.clear()
+        val installed = NativeBridge.installedReleases(rootDir)
+        val extDir = getExternalFilesDir(null)
+        if (extDir != null && !extDir.exists()) extDir.mkdirs()
         screen {
             title("Add the game")
-            label("The game files are not part of this app. Pick your own Crash Bandicoot 2 disc image (a .bin, .iso or .img file; for a .cue/.bin pair pick the .bin), or a folder you already extracted from the disc.")
-            label("Release on the disc:")
+            label(
+                "Pick a Crash Bandicoot 2 disc image (.bin, .iso, .img, .mdf or .zip), a game folder " +
+                    "(extracted SCUS_941.54 / SCES_009.67 or a folder with .bin + .cue), or browse phone storage directly.",
+                13f, FG
+            )
+            label("Release filter (leave on Detect unless a folder holds both):", 13f, DIM)
             val row = LinearLayout(context)
-            for ((text, v) in listOf("Detect" to 0, "American" to 1, "European" to 2)) {
+            for ((text, v) in listOf("Detect" to 0, "American (USA)" to 1, "European (PAL)" to 2)) {
                 val b = Button(context).apply {
                     this.text = text; isAllCaps = false; setTextColor(Color.WHITE)
                     setBackgroundColor(if (importWanted == v) ORANGE_DARK else BUTTON)
-                    setOnClickListener { importWanted = v; showSetup() }
+                    isEnabled = !importing
+                    setOnClickListener { if (!importing) { importWanted = v; showSetup(resetRegion = false) } }
                 }
+                importControls.add(b)
                 row.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
             addView(row)
-            button("Choose disc image") {
-                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
-                @Suppress("DEPRECATION") startActivityForResult(i, reqDisc)
+
+            importControls.add(button("Choose disc image (.bin, .iso, .img, .mdf, .zip)") {
+                if (importing) return@button
+                val openDoc = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                try {
+                    @Suppress("DEPRECATION") startActivityForResult(openDoc, reqDisc)
+                } catch (_: ActivityNotFoundException) {
+                    val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    try {
+                        @Suppress("DEPRECATION") startActivityForResult(Intent.createChooser(getContent, "Choose disc image"), reqGetContent)
+                    } catch (_: ActivityNotFoundException) {
+                        showMessage("No file picker", "This phone has no system file picker. Use \"Browse phone storage (direct)\" or \"Scan app folder\" instead.")
+                    }
+                }
+            }.apply { isEnabled = !importing })
+
+            importControls.add(button("Choose game folder (extracted or .bin + .cue)") {
+                if (importing) return@button
+                try {
+                    @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), reqFolder)
+                } catch (_: ActivityNotFoundException) {
+                    showMessage("No folder picker", "This phone has no system folder picker. Use \"Browse phone storage (direct)\" instead.")
+                }
+            }.apply { isEnabled = !importing })
+
+            importControls.add(button("Browse phone storage (direct)") {
+                if (importing) return@button
+                if (hasStorageAccess()) showStorageBrowser(defaultBrowseDir()) else requestStorageAccess()
+            }.apply { isEnabled = !importing })
+
+            if (extDir != null) {
+                importControls.add(button("Scan app folder (no permission needed)") {
+                    if (importing) return@button
+                    runImport { status -> importer.importLocalFolder(extDir, importWanted, status) }
+                }.apply { isEnabled = !importing })
+                label("App folder: ${extDir.absolutePath}", 11f, DIM)
             }
-            button("Choose extracted game folder") {
-                @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), reqFolder)
+
+            val bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 1000
+                visibility = if (importing) View.VISIBLE else View.GONE
+                isIndeterminate = true
             }
-            importBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; visibility = View.GONE }
-            addView(importBar)
-            importStatus = label("", 14f, ORANGE)
-            if (NativeBridge.installedReleases(rootDir) != 0) button("Back") { showHome() }
+            importBar = bar
+            addView(bar)
+            importStatus = label(if (importing) "Importing ..." else "", 14f, ORANGE)
+
+            if (installed != 0) {
+                val manageRow = LinearLayout(context)
+                manageRow.orientation = LinearLayout.HORIZONTAL
+                if ((installed and 1) != 0) {
+                    val b = Button(context).apply {
+                        text = "Remove USA"; isAllCaps = false; setTextColor(Color.WHITE); setBackgroundColor(BUTTON_ALT)
+                        isEnabled = !importing
+                        setOnClickListener { if (!importing) confirmRemove(false) }
+                    }
+                    importControls.add(b)
+                    manageRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                if ((installed and 2) != 0) {
+                    val b = Button(context).apply {
+                        text = "Remove Europe"; isAllCaps = false; setTextColor(Color.WHITE); setBackgroundColor(BUTTON_ALT)
+                        isEnabled = !importing
+                        setOnClickListener { if (!importing) confirmRemove(true) }
+                    }
+                    importControls.add(b)
+                    manageRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                addView(manageRow)
+                importControls.add(button("Back") { if (!importing) showHome() }.apply { isEnabled = !importing })
+            }
+        }
+    }
+
+    private fun confirmRemove(isPal: Boolean) {
+        val label = if (isPal) "European (PAL)" else "American (USA / NTSC-U)"
+        AlertDialog.Builder(this)
+            .setTitle("Remove $label?")
+            .setMessage("This deletes the imported $label game files from this app. Your memory card saves are kept.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Remove") { _, _ ->
+                File(filesDir, if (isPal) "data-pal" else "data").deleteRecursively()
+                val cur = prefs.getString("region", "") ?: ""
+                if ((isPal && cur == "pal") || (!isPal && cur == "ntsc")) save("region", "")
+                showSetup(resetRegion = false)
+            }
+            .show()
+    }
+
+    private fun hasStorageAccess(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
+        else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestStorageAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            AlertDialog.Builder(this)
+                .setTitle("Allow storage access")
+                .setMessage("To browse folders like Download directly (bypassing Android's file picker), allow \"All files access\" on the next screen, then return here.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Open settings") { _, _ ->
+                    try {
+                        @Suppress("DEPRECATION") startActivityForResult(
+                            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")),
+                            reqStorage
+                        )
+                    } catch (_: ActivityNotFoundException) {
+                        try {
+                            @Suppress("DEPRECATION") startActivityForResult(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), reqStorage)
+                        } catch (_: ActivityNotFoundException) {
+                            showMessage("Cannot open settings", "Grant storage access in system Settings -> Apps -> Crash Bandicoot 2 Online, or use \"Scan app folder\".")
+                        }
+                    }
+                }
+                .show()
+        } else {
+            requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), reqStoragePerm)
+        }
+    }
+
+    private fun defaultBrowseDir(): File {
+        val dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        if (dl != null && dl.isDirectory && dl.canRead()) return dl
+        return Environment.getExternalStorageDirectory() ?: filesDir
+    }
+
+    private fun showStorageBrowser(dir: File) {
+        val current = if (dir.isDirectory) dir else defaultBrowseDir()
+        screen {
+            inBrowser = true
+            title("Browse storage")
+            label(current.absolutePath, 12f, DIM)
+            val nav = LinearLayout(context)
+            nav.orientation = LinearLayout.HORIZONTAL
+            val parent = current.parentFile
+            fun navBtn(text: String, bg: Int = BUTTON, enabled: Boolean = true, onClick: () -> Unit) {
+                val b = Button(context).apply {
+                    this.text = text; isAllCaps = false; setTextColor(Color.WHITE); setBackgroundColor(bg); isEnabled = enabled
+                    setOnClickListener { if (!importing) onClick() }
+                }
+                nav.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            navBtn(".. Up", enabled = parent != null) { if (parent != null) showStorageBrowser(parent) }
+            navBtn("Download") {
+                val dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (dl != null) showStorageBrowser(dl)
+            }
+            navBtn("Storage") {
+                Environment.getExternalStorageDirectory()?.let { showStorageBrowser(it) }
+            }
+            navBtn("Back") { showSetup(resetRegion = false) }
+            addView(nav)
+
+            button("Import this folder (${current.name.ifEmpty { "/" }})") {
+                if (importing) return@button
+                showSetup(resetRegion = false)
+                runImport { status -> importer.importLocalFolder(current, importWanted, status) }
+            }.apply { setBackgroundColor(ORANGE_DARK) }
+
+            val raw = try { current.listFiles() } catch (_: Exception) { null }
+            if (raw == null) {
+                label("Cannot read this folder (permission denied by Android).", 14f, ORANGE)
+                return@screen
+            }
+            val dirs = raw.filter { it.isDirectory && !it.name.startsWith(".") }.sortedBy { it.name.lowercase(Locale.ROOT) }
+            val files = raw.filter { it.isFile && GameImporter.isBrowsableFile(it.name) }.sortedBy { it.name.lowercase(Locale.ROOT) }
+            val hasExe = raw.any {
+                val n = GameImporter.normalizeIsoName(it.name)
+                it.isFile && (n == "SCUS_941.54" || n == "SCES_009.67")
+            }
+            if (hasExe) {
+                label("Extracted Crash Bandicoot 2 files detected here! Tap \"Import this folder\" above.", 13f, ORANGE)
+            }
+            if (dirs.isEmpty() && files.isEmpty()) {
+                label("No subfolders or disc images (.bin, .cue, .iso, .img, .mdf, .zip) here.", 13f, DIM)
+            }
+            for (d in dirs) {
+                val b = button("[Folder]  ${d.name}") { if (!importing) showStorageBrowser(d) }
+                b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                b.setPadding(dp(12), dp(8), dp(12), dp(8))
+                b.setBackgroundColor(BUTTON_ALT)
+            }
+            for (f in files) {
+                val b = button("${f.name}   (${GameImporter.fmtMb(f.length())})") {
+                    if (importing) return@button
+                    showSetup(resetRegion = false)
+                    runImport { status -> importer.importLocalFile(f, importWanted, status) }
+                }
+                b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                b.setPadding(dp(12), dp(8), dp(12), dp(8))
+            }
         }
     }
 
     @Deprecated("kept simple: no extra libraries for the file pickers")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == reqStorage) {
+            if (hasStorageAccess()) showStorageBrowser(defaultBrowseDir())
+            else showMessage("Permission not granted", "Storage access was not enabled. You can still use \"Choose disc image\", \"Choose game folder\", or \"Scan app folder\".")
+            return
+        }
         val uri = data?.data
-        if (resultCode != RESULT_OK || uri == null) return
-        if (requestCode == reqDisc) importDiscUri(uri) else if (requestCode == reqFolder) importFolderUri(uri)
+        if (resultCode != RESULT_OK || uri == null || importing) return
+        when (requestCode) {
+            reqDisc, reqGetContent -> runImport { status -> importer.importUri(uri, importWanted, status) }
+            reqFolder -> runImport { status -> importer.importTreeUri(uri, importWanted, status) }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqStoragePerm) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) showStorageBrowser(defaultBrowseDir())
+            else showMessage("Permission not granted", "Storage permission was denied. You can still use \"Choose disc image\", \"Choose game folder\", or \"Scan app folder\".")
+        }
+    }
+
+    private fun runImport(work: (GameImporter.Status) -> GameImporter.Outcome) {
+        if (importing) return
+        if (importBar?.isAttachedToWindow != true) showSetup(resetRegion = false)
+        importing = true
+        keepScreenOn(true)
+        for (v in importControls) v.isEnabled = false
+        setImportBusy("Starting import ...", -1f)
+        thread(name = "CB2Import") {
+            val outcome = try {
+                work { text, frac -> setImportBusy(text, frac) }
+            } catch (t: Throwable) {
+                GameImporter.Outcome.Err("Import failed: ${t.message ?: t.javaClass.simpleName}")
+            }
+            runOnUiThread {
+                importing = false
+                if (!inGame) keepScreenOn(false)
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when (outcome) {
+                    is GameImporter.Outcome.Ok -> {
+                        save("region", outcome.regionId)
+                        showHome()
+                        val rel = if (outcome.regionId == "pal") "European (PAL)" else "American (USA / NTSC-U)"
+                        val detail = if (outcome.files > 0) " (${outcome.files} files, ${GameImporter.fmtMb(outcome.bytes)})" else ""
+                        showMessage("Import complete", "Imported $rel release$detail.")
+                    }
+                    is GameImporter.Outcome.Err -> {
+                        showSetup(resetRegion = false)
+                        showMessage("Import failed", outcome.message)
+                    }
+                }
+            }
+        }
     }
 
     private fun setImportBusy(text: String, fraction: Float) {
         runOnUiThread {
             importStatus?.text = text
-            importBar?.let { it.visibility = View.VISIBLE; it.progress = (fraction * 1000).toInt() }
-        }
-    }
-
-    private fun displayName(uri: Uri): String {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) return it.getString(0) ?: "" }
-        return uri.lastPathSegment ?: ""
-    }
-
-    private fun importDiscUri(uri: Uri) {
-        val name = displayName(uri)
-        if (name.lowercase().endsWith(".cue")) { showMessage("Pick the .bin file", "A .cue file only describes the disc. Pick the .bin (or .iso / .img) file next to it."); return }
-        val pfd: ParcelFileDescriptor = try { contentResolver.openFileDescriptor(uri, "r") ?: return } catch (e: Exception) { showMessage("Cannot open the file", e.message ?: ""); return }
-        val fd = pfd.detachFd()   // the native importer reads it as /proc/self/fd/N (it needs to seek, so the file must be on the phone)
-        setImportBusy("Reading $name ...", 0f)
-        thread {
-            val err = NativeBridge.importDisc("/proc/self/fd/$fd", rootDir, importWanted, NativeBridge.Progress { done, total ->
-                setImportBusy("Copying the game files ... ${done shr 20} of ${total shr 20} MB", if (total > 0) done.toFloat() / total else 0f)
-            })
-            try { ParcelFileDescriptor.adoptFd(fd).close() } catch (_: Exception) {}
-            runOnUiThread {
-                if (err.isEmpty()) showHome() else { importStatus?.text = ""; importBar?.visibility = View.GONE; showMessage("Import failed", err) }
-            }
-        }
-    }
-
-    private fun importFolderUri(uri: Uri) {
-        val tree = DocumentFile.fromTreeUri(this, uri) ?: return
-        setImportBusy("Looking at the folder ...", 0f)
-        thread {
-            val err = copyGameFolder(tree)
-            runOnUiThread {
-                if (err.isEmpty()) showHome() else { importStatus?.text = ""; importBar?.visibility = View.GONE; showMessage("Import failed", err) }
-            }
-        }
-    }
-
-    /** Copies SYSTEM.CNF, the executable and S0..S3 out of a folder the user picked. File names are made upper case: the game looks for them that way. */
-    private fun copyGameFolder(tree: DocumentFile): String {
-        val top = tree.listFiles()
-        val names = top.mapNotNull { it.name?.uppercase() }
-        val pal = names.contains("SCES_009.67")
-        val ntsc = names.contains("SCUS_941.54")
-        if (!pal && !ntsc) return "This folder has no SCUS_941.54 (American) or SCES_009.67 (European). Pick the folder with the files of the disc."
-        if (importWanted == 1 && !ntsc) return "This folder is the European release, not the American one."
-        if (importWanted == 2 && !pal) return "This folder is the American release, not the European one."
-        val usePal = if (importWanted == 2) true else if (importWanted == 1) false else !ntsc
-        val dest = File(filesDir, if (usePal) "data-pal" else "data")
-        dest.deleteRecursively()
-        dest.mkdirs()
-        val wanted = setOf("SYSTEM.CNF", if (usePal) "SCES_009.67" else "SCUS_941.54", "S0", "S1", "S2", "S3")
-        val jobs = ArrayList<Pair<DocumentFile, File>>()
-        var total = 0L
-        fun collect(dir: DocumentFile, out: File, top: Boolean) {
-            for (f in dir.listFiles()) {
-                val n = (f.name ?: continue).uppercase()
-                if (top && n !in wanted) continue
-                if (f.isDirectory) { val sub = File(out, n); sub.mkdirs(); collect(f, sub, false) }
-                else { jobs.add(f to File(out, n)); total += f.length() }
-            }
-        }
-        collect(tree, dest, true)
-        if (jobs.isEmpty()) return "Nothing to copy was found in this folder."
-        var done = 0L
-        val buf = ByteArray(1 shl 20)
-        for ((src, out) in jobs) {
-            try {
-                contentResolver.openInputStream(src.uri)?.use { input ->
-                    FileOutputStream(out).use { o ->
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
-                            o.write(buf, 0, n)
-                            done += n
-                            setImportBusy("Copying ${out.name} ... ${done shr 20} of ${total shr 20} MB", if (total > 0) done.toFloat() / total else 0f)
-                        }
-                    }
+            importBar?.let {
+                it.visibility = View.VISIBLE
+                if (fraction < 0f) {
+                    it.isIndeterminate = true
+                } else {
+                    it.isIndeterminate = false
+                    it.progress = (fraction.coerceIn(0f, 1f) * 1000).toInt()
                 }
-            } catch (e: Exception) { dest.deleteRecursively(); return "Cannot copy ${out.name}: ${e.message}" }
+            }
         }
-        return ""
     }
 
     // ------------------------------------------------------------------------------------------------ online lobby
@@ -530,7 +718,16 @@ class MainActivity : Activity(), SurfaceHolder.Callback, NativeBridge.ExitListen
     private fun isPad(e: KeyEvent): Boolean = (e.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (e.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (!inGame) return super.dispatchKeyEvent(event)
+        if (!inGame) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (importing) return true
+                if (inBrowser) {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) showSetup(resetRegion = false)
+                    return true
+                }
+            }
+            return super.dispatchKeyEvent(event)
+        }
         val down = event.action == KeyEvent.ACTION_DOWN
         if (event.keyCode == KeyEvent.KEYCODE_BACK) { if (down && event.repeatCount == 0) NativeBridge.back(); return true }
         if (isPad(event)) {

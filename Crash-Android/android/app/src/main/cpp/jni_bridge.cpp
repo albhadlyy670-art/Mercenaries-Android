@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -57,6 +59,82 @@ std::string toString(JNIEnv* env, jstring s) {
     return r;
 }
 
+// Converts arbitrary UTF-8 (including 4-byte emoji or malformed bytes from filenames) to a jstring via UTF-16
+// so ART never aborts on invalid Modified UTF-8 in NewStringUTF.
+jstring toJString(JNIEnv* env, const std::string& s) {
+    std::vector<jchar> out;
+    out.reserve(s.size());
+    size_t i = 0;
+    const size_t n = s.size();
+    while (i < n) {
+        const uint8_t b0 = static_cast<uint8_t>(s[i]);
+        uint32_t cp = 0xFFFD;
+        if (b0 < 0x80) {
+            cp = b0;
+            ++i;
+        } else if ((b0 & 0xE0) == 0xC0 && i + 1 < n) {
+            const uint8_t b1 = static_cast<uint8_t>(s[i + 1]);
+            if ((b1 & 0xC0) == 0x80) { cp = ((b0 & 0x1Fu) << 6) | (b1 & 0x3Fu); if (cp < 0x80) cp = 0xFFFD; i += 2; }
+            else ++i;
+        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < n) {
+            const uint8_t b1 = static_cast<uint8_t>(s[i + 1]), b2 = static_cast<uint8_t>(s[i + 2]);
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+                cp = ((b0 & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu);
+                if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+                i += 3;
+            } else ++i;
+        } else if ((b0 & 0xF8) == 0xF0 && i + 3 < n) {
+            const uint8_t b1 = static_cast<uint8_t>(s[i + 1]), b2 = static_cast<uint8_t>(s[i + 2]), b3 = static_cast<uint8_t>(s[i + 3]);
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+                cp = ((b0 & 0x07u) << 18) | ((b1 & 0x3Fu) << 12) | ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu);
+                if (cp < 0x10000 || cp > 0x10FFFF) cp = 0xFFFD;
+                i += 4;
+            } else ++i;
+        } else {
+            ++i;
+        }
+        if (cp <= 0xFFFF) {
+            out.push_back(static_cast<jchar>(cp));
+        } else {
+            cp -= 0x10000;
+            out.push_back(static_cast<jchar>(0xD800 + (cp >> 10)));
+            out.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF)));
+        }
+    }
+    if (out.empty()) return env->NewStringUTF("");
+    return env->NewString(out.data(), jsize(out.size()));
+}
+
+bool hasCompleteRelease(const fs::path& dir, const char* exeName) {
+    std::error_code ec;
+    const fs::path exe = dir / exeName;
+    if (!fs::is_regular_file(exe, ec)) return false;
+    const auto sz = fs::file_size(exe, ec);
+    if (ec || sz < 0x800) return false;
+    std::ifstream f(exe, std::ios::binary);
+    char head[8] = {};
+    if (!f || !f.read(head, 8) || std::memcmp(head, "PS-X EXE", 8) != 0) return false;
+    int levels = 0;
+    for (const char* sub : {"S0", "S1", "S2", "S3"}) {
+        const fs::path sd = dir / sub;
+        if (!fs::is_directory(sd, ec)) continue;
+        for (const auto& e : fs::directory_iterator(sd, ec)) {
+            if (e.is_regular_file(ec) && ++levels >= 8) return true;
+        }
+    }
+    return false;
+}
+
+std::string formatImportResult(const cb2import::Result& r) {
+    if (r.ok) {
+        const char* id = r.profile ? r.profile->id : "ntsc";
+        return std::string("OK\t") + id + "\t" + std::to_string(r.files) + "\t" + std::to_string(r.bytes);
+    }
+    const std::string msg = r.error.empty() ? "The disc could not be imported." : r.error;
+    if (r.needCopyFallback) return "FALLBACK\t" + msg;
+    return "ERR\t" + msg;
+}
+
 // One HTTP request for the lobby directory, done by Kotlin (HttpURLConnection: the system's TLS and certificates).
 bool httpHook(const std::string& method, const std::string& url, const std::string& body, int& status, std::string& out) {
     JNIEnv* env = threadEnv();
@@ -82,7 +160,7 @@ void notifyExit(int code, const std::string& message) {
     if (!env || !gBridge) return;
     jmethodID m = env->GetStaticMethodID(gBridge, "onGameExit", "(ILjava/lang/String;)V");
     if (!m) { env->ExceptionClear(); return; }
-    jstring jm = env->NewStringUTF(message.c_str());
+    jstring jm = toJString(env, message);
     env->CallStaticVoidMethod(gBridge, m, code, jm);
     env->DeleteLocalRef(jm);
     if (env->ExceptionCheck()) env->ExceptionClear();
@@ -125,15 +203,14 @@ JNIEXPORT void JNICALL Java_com_cb2_online_NativeBridge_init(JNIEnv* env, jclass
 // bit 0: the American release is installed, bit 1: the European one
 JNIEXPORT jint JNICALL Java_com_cb2_online_NativeBridge_installedReleases(JNIEnv* env, jclass, jstring jroot) {
     const fs::path root(toString(env, jroot));
-    std::error_code ec;
     int r = 0;
-    if (fs::exists(root / cb2game::ntsc().folderName / cb2game::ntsc().exeName, ec)) r |= 1;
-    if (fs::exists(root / cb2game::pal().folderName / cb2game::pal().exeName, ec)) r |= 2;
+    if (hasCompleteRelease(root / cb2game::ntsc().folderName, cb2game::ntsc().exeName)) r |= 1;
+    if (hasCompleteRelease(root / cb2game::pal().folderName, cb2game::pal().exeName)) r |= 2;
     return r;
 }
 
-// Copies the game files out of a disc image. `path` may be /proc/self/fd/N of a file the user picked. expect: 0 any, 1 NTSC-U, 2 PAL.
-// Returns "" on success, otherwise a sentence for the player.
+// Copies the game files out of a disc image at a regular file path. expect: 0 any, 1 NTSC-U, 2 PAL.
+// Returns "OK\t<ntsc|pal>\t<files>\t<bytes>" on success, or "ERR\t<message>".
 JNIEXPORT jstring JNICALL Java_com_cb2_online_NativeBridge_importDisc(JNIEnv* env, jclass, jstring jpath, jstring jroot, jint expect, jobject progress) {
     const std::string path = toString(env, jpath);
     const fs::path root(toString(env, jroot));
@@ -144,12 +221,34 @@ JNIEXPORT jstring JNICALL Java_com_cb2_online_NativeBridge_importDisc(JNIEnv* en
     const cb2import::Result r = cb2import::importDisc(
         path, (root / cb2game::ntsc().folderName).string(),
         [&](uint64_t done, uint64_t total) {
-            if (!onProgress || (done - lastReported < (4u << 20) && done != total)) return;
+            if (!onProgress || (done > lastReported && done - lastReported < (2u << 20) && done != total && done != 0)) return;
             lastReported = done;
             env->CallVoidMethod(progress, onProgress, jlong(done), jlong(total));
+            if (env->ExceptionCheck()) env->ExceptionClear();
         },
         (root / cb2game::pal().folderName).string(), want);
-    return env->NewStringUTF(r.ok ? "" : (r.error.empty() ? "The disc could not be imported." : r.error.c_str()));
+    return toJString(env, formatImportResult(r));
+}
+
+// Same as importDisc, reading directly from an already-open file descriptor via fstat/pread (never re-opening /proc/self/fd/N).
+// Returns "OK\t...", "FALLBACK\t<reason>" (caller should copy via InputStream and retry importDisc), or "ERR\t<message>".
+JNIEXPORT jstring JNICALL Java_com_cb2_online_NativeBridge_importDiscFd(JNIEnv* env, jclass, jint fd, jstring jroot, jint expect, jstring jname, jobject progress) {
+    const fs::path root(toString(env, jroot));
+    const std::string name = toString(env, jname);
+    jmethodID onProgress = nullptr;
+    if (progress) { jclass pc = env->GetObjectClass(progress); onProgress = env->GetMethodID(pc, "onProgress", "(JJ)V"); env->DeleteLocalRef(pc); }
+    const cb2game::Profile* want = expect == 1 ? &cb2game::ntsc() : expect == 2 ? &cb2game::pal() : nullptr;
+    uint64_t lastReported = 0;
+    const cb2import::Result r = cb2import::importDiscFd(
+        int(fd), (root / cb2game::ntsc().folderName).string(),
+        [&](uint64_t done, uint64_t total) {
+            if (!onProgress || (done > lastReported && done - lastReported < (2u << 20) && done != total && done != 0)) return;
+            lastReported = done;
+            env->CallVoidMethod(progress, onProgress, jlong(done), jlong(total));
+            if (env->ExceptionCheck()) env->ExceptionClear();
+        },
+        (root / cb2game::pal().folderName).string(), want, name);
+    return toJString(env, formatImportResult(r));
 }
 
 JNIEXPORT jboolean JNICALL Java_com_cb2_online_NativeBridge_startGame(JNIEnv* env, jclass, jstring root, jstring region, jint scale, jboolean online, jstring name, jstring room,

@@ -11,7 +11,7 @@ android {
         applicationId = "com.cb2.online"
         minSdk = 29            // Vulkan 1.1 is part of Android 10 and up
         targetSdk = 34
-        versionCode = 1
+        versionCode = 2
         versionName = "0.8.6-android"
         ndk { abiFilters += listOf("arm64-v8a") }   // the interpreter is built for 64-bit ARM phones
         externalNativeBuild {

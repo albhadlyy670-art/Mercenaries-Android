@@ -152,7 +152,9 @@ int Game::run(std::string& message) {
     cb2net::localRegion() = uint8_t(release.region);   // players of the two releases never share a room
     const std::string exe = (fs::path(folder) / release.exeName).string();
     std::vector<std::string> mods = cfg.mods;
+    p.profile = &release;   // keep the chosen release's profile even if a patched executable uses a non-standard entry PC
     if (!p.loadExe(exe)) { message = "Cannot load " + exe; return kExitError; }
+    CB2_LOGI("loaded %s (%s), entry PC 0x%08x", release.id, exe.c_str(), p.cpu.pc);
     if (!p.mountDisc(folder, mods)) { message = "Cannot read the game files in " + folder; return kExitError; }
 
     // ---- the Vulkan renderer; it needs the window first (the device is made for it) ----
