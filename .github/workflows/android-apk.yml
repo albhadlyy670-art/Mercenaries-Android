@@ -116,5 +116,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: crashwoc-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: Crash bandicoot the warth of cortex Android/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
