@@ -72,6 +72,37 @@ jobs:
           set -o pipefail
           gradle -p android assembleDebug --stacktrace --console=plain 2>&1 | tee "${GITHUB_WORKSPACE}/android-apk.log"
 
+      - name: Report build errors on failure
+        if: failure()
+        env:
+          LOG_FILE: ${{ github.workspace }}/android-apk.log
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib
+          log_path = pathlib.Path(os.environ["LOG_FILE"])
+          text = log_path.read_text(errors="replace") if log_path.exists() else "android-apk.log missing"
+          lines = [ln for ln in text.splitlines() if not re.match(r'^\s+at\s+', ln)]
+          pat = re.compile(r'(error:|fatal error:|undefined symbol|ld\.lld:|e: file://|FAILURE:|FAILED|CMake Error|ninja: build stopped|What went wrong|> Task .* FAILED|softdouble:|FileNotFoundError|Traceback)')
+          picked = [f"{i+1}: {ln}" for i, ln in enumerate(lines) if pat.search(ln)]
+          parts = [f"Total log lines: {len(lines)}", "=== Matching lines ==="] + picked[:200]
+          parts.append("=== Last 120 lines ===")
+          start = max(0, len(lines) - 120)
+          for i in range(start, len(lines)):
+              parts.append(f"{i+1}: {lines[i]}")
+          report = "\n".join(parts)
+          print(report[:30000])
+          step_sum = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_sum:
+              with open(step_sum, "a", encoding="utf-8") as f:
+                  f.write("### Android APK build failure\n```\n" + report[:50000] + "\n```\n")
+          def emit(kind, title, chunk):
+              esc = chunk.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::{kind} title={title}::{esc}")
+          chunk_size = 3000
+          for idx, start in enumerate(range(0, min(len(report), chunk_size * 10), chunk_size), 1):
+              emit("error", f"Android APK build failure ({idx})", report[start:start + chunk_size])
+          PY
+
       - name: Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
