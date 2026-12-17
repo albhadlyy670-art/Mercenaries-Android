@@ -102,9 +102,11 @@ constexpr uint32_t kScreenFilters[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
 const char* const kScreenFilterNames[] = {"OFF",  "CRT LIGHT", "CRT STRONG",   "SHARPEN", "VIBRANT",
                                           "NOIR", "SEPIA",     "NIGHT VISION", "VHS"};
 // game::Options::debug_render_mode values
-constexpr uint32_t kDebugRenders[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+constexpr uint32_t kDebugRenders[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
 const char* const kDebugRenderNames[] = {"OFF", "NO SPECULAR", "NO TEXGEN STAGES", "STAGE 0 ONLY", "NO LIGHTING",
-                                         "WRITE REPORT", "NO SPECULAR OVERLAY", "HALVE VERTEX COLOUR", "NO ENV MAP"};
+                                         "WRITE REPORT", "NO SPECULAR OVERLAY", "HALVE VERTEX COLOUR", "NO ENV MAP",
+                                         "MARK PIXEL SHADER", "RAW STAGE 0 TEX", "RAW TEX + REPORT", "UV AS COLOR",
+                                         "MARK BOTH PATHS"};
 constexpr uint32_t kAudioOutputs[] = {audio::kOutputAuto, audio::kOutputMono, audio::kOutputStereo,
                                       audio::kOutputSurround};
 const char* const kAudioOutputNames[] = {"AUTOMATIC", "MONO", "2.0 STEREO", "5.1 SURROUND"};
@@ -966,7 +968,7 @@ void DrawUi(double fps) {
     // under the round gyro button is the gyroscope's, not this
     if (uint32_t d = game::Opt().debug_render_mode) {
         char t[64];
-        std::snprintf(t, sizeof(t), "RENDER DEBUG: %s", kDebugRenderNames[d < 9 ? d : 0]);
+        std::snprintf(t, sizeof(t), "RENDER DEBUG: %s", kDebugRenderNames[d < 14 ? d : 0]);
         float fs = std::max(20.0f, io.DisplaySize.y / 30.0f);
         ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, t);
         ImGui::GetForegroundDrawList()->AddText(ImGui::GetFont(), fs, ImVec2((io.DisplaySize.x - ts.x) * 0.5f, 8),

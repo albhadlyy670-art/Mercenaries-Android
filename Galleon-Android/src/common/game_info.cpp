@@ -58,7 +58,7 @@ void Init() {
     BootLanguage();  // latched before the options can change the setting
     input::LoadBindings();
     audio::SetOutputMode(Opt().audio_output);
-    Opt().debug_render_mode = 7;  // TEMPORARY: boot into HALVE VERTEX COLOUR so the bisect needs no menu steps
+    Opt().debug_render_mode = 0;  // TEMPORARY: force normal rendering; the saved config still has a bisect debug mode
 }
 
 void Save(void* table) {

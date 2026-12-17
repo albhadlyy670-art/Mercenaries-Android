@@ -196,6 +196,19 @@ void SyncDeferred() {
         uint32_t stage = kTextureState + s * kStageStates * 4;
         for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) g_state.tss[s][i] = R32(stage + i * 4);
     }
+    // GALLEON-DEBUG-TSS: dump TSS values from guest memory at D3D8 indices 28-32
+    static std::atomic<int> _td{0};
+    if (_td.fetch_add(1, std::memory_order_relaxed) < 4) {
+        for (int s = 0; s < 2; s++) {
+            uint32_t stage = kTextureState + s * kStageStates * 4;
+            char _dbg[256];
+            int _o = std::snprintf(_dbg, sizeof(_dbg), "tssraw: s%d=", s);
+            for (uint32_t i = 28; i <= 32 && _o < int(sizeof(_dbg)) - 20; i++) {
+                _o += std::snprintf(_dbg + _o, sizeof(_dbg) - _o, " i%u=%x", i, R32(stage + i * 4));
+            }
+            LOGR("%s", _dbg);
+        }
+    }
 }
 
 float ZScale(const gpu::Surface& zs) {
@@ -862,6 +875,11 @@ HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
         vs->program_type = hdr & 0xFFFF;
         uint32_t n = hdr >> 16;
         for (uint32_t i = 0; i < n * 4; i++) vs->program.push_back(R32(func + 4 + i * 4));
+        static std::atomic<int> _cvs{0};
+        if (_cvs.fetch_add(1, std::memory_order_relaxed) < 8) {
+            LOGR("cvs: func=%08X hdr=%08X type=%X n=%u insts=%zu decls=%zu", func, hdr, vs->program_type, n,
+                 vs->program.size() / 4, vs->decl.size());
+        }
     }
     gpu::ParseDeclaration(*vs);
     uint32_t rec = mem::AllocSystem(16, 16);
@@ -896,8 +914,27 @@ HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
             for (auto& [reg, v] : it->second->constants) {
                 if (reg < kVsConstants) g_state.vsc[reg] = v;
             }
+            static std::atomic<int> _vslog{0};
+            if (_vslog.fetch_add(1, std::memory_order_relaxed) < 4) {
+                char _vdbg[512];
+                int _o = std::snprintf(_vdbg, sizeof(_vdbg), "vs: set handle=%08X insts=%zu type=%X decls=%zu",
+                                       h, it->second->program.size() / 4, it->second->program_type, it->second->decl.size());
+                for (int _r = 0; _r < 16 && _o < int(sizeof(_vdbg)) - 40; _r++) {
+                    const auto& _in = it->second->inputs[_r];
+                    if (_in.stream >= 0 && _in.type) {
+                        _o += std::snprintf(_vdbg + _o, sizeof(_vdbg) - _o, " r%d=st%d/off%u/t%02x",
+                                            _r, _in.stream, _in.offset, _in.type);
+                    }
+                }
+                LOGR("%s", _vdbg);
+            }
         } else {
             LOG_FIRST(8, "d3d: SetVertexShader with unknown handle %08X", h);
+        }
+    } else {
+        static std::atomic<int> _vslog2{0};
+        if (_vslog2.fetch_add(1, std::memory_order_relaxed) < 8) {
+            LOGR("vs: set handle=%08X (none/fixed)", h);
         }
     }
     return 0;
@@ -935,6 +972,10 @@ HLE_FASTCALL(D3DDevice_SetVertexShaderConstantNotInlineFast, 1) {
 }
 
 HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
+    static std::atomic<int> _lvs{0};
+    if (_lvs.fetch_add(1, std::memory_order_relaxed) < 8) {
+        LOGR("lvs: handle=%08X at=%u", a[0], a[1]);
+    }
     LOG_FIRST(4, "d3d: LoadVertexShader %08X at %u is not supported", a[0], a[1]);
     return 0;
 }
