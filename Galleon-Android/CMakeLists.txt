@@ -50,10 +50,10 @@ if(NOT _fc_src MATCHES "GALLEON-FILE-FIXES")
 string(REPLACE [[Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
     std::string p = Normalize(xbox_path);
     if (root_handle) {
-        if (auto f = FileFromHandle(root_handle)) p = Normalize(f->xbox + "\\" + p);
+        if (auto f = FileFromHandle(root_handle)) p = Normalize(f->xbox + "\" + p);
     }]] [[Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
     std::string p = Normalize(xbox_path);
-    bool absolute = p.size() >= 2 && (p[1] == ':' || p.compare(0, 4, "\\??\\") == 0);
+    bool absolute = p.size() >= 2 && (p[1] == ':' || p.compare(0, 4, "\\??\") == 0);
     if (root_handle && !absolute) {
         if (auto f = FileFromHandle(root_handle)) {
             if (!f->entry && !f->host.empty()) {
@@ -69,7 +69,7 @@ string(REPLACE [[Target Resolve(const std::string& xbox_path, uint32_t root_hand
                 }
                 return {MatchCase(f->host, parts).string()};
             }
-            p = Normalize(f->xbox + "\\" + p);
+            p = Normalize(f->xbox + "\" + p);
         }
     }]] _fc_src "${_fc_src}")
 string(REPLACE [[        case 10: {  // rename: ReplaceIfExists, RootDirectory, FileName (ANSI_STRING inline)
@@ -252,6 +252,92 @@ if(NOT _fc_src MATCHES "GALLEON-FILE-FIXES")
     message(FATAL_ERROR "the SDK's files.cpp could not be patched (unexpected SDK version)")
 endif()
 file(WRITE ${_fc} "${_fc_src}")
+endif()
+
+# GALLEON-FILE-FIXES-FVF: the SDK's ParseDeclaration stores raw D3DVSDT type constants
+# (e.g. 0x23 for FLOAT3, 0x24 for FLOAT4) in vs.inputs[reg].type, but HostFormat and TypeSize
+# expect the SDK's own type encoding (0x32 for float3, 0x42 for float4). D3DCOLOR (0x40) and
+# FLOAT2 (0x22) happen to match, but FLOAT3/FLOAT4 do not. This causes wrong offset calculations
+# (TypeSize returns 8 bytes for FLOAT3 instead of 12) and unreadable elements (HostFormat returns
+# {} for 0x23), shifting all subsequent element offsets and producing the white-figure defect and
+# distortion. Convert D3DVSDT constants to the SDK's encoding in ParseDeclaration.
+#
+# The earlier approach of patching FvfInputs/PickLayout was wrong: vs_handle is a vertex shader
+# handle (memory address with bit 0 set), not an FVF value. Passing it to FvfInputs decodes random
+# bits from a pointer, producing a garbage layout. The declaration layout is the correct one for
+# vertex-shader draws — it just needs the type encoding fixed.
+file(READ ${SDK}/runtime/gpu/texture.cpp _vfc_src)
+if(NOT _vfc_src MATCHES "GALLEON-FILE-FIXES-FVF")
+    string(REPLACE
+"                uint32_t reg = t & 15, type = (t >> 16) & 0xFF;
+                if (type != 0x02) vs.inputs[reg] = {stream, offset, type};  // 0x02 D3DVSDT_NONE
+                offset += type == 0x02 ? 0 : TypeSize(type);"
+"                uint32_t reg = t & 15, type = (t >> 16) & 0xFF;
+                // GALLEON-FILE-FIXES-FVF: convert D3DVSDT constants to the SDK's type encoding
+                if (type == 0x23) type = 0x32;          // D3DVSDT_FLOAT3 -> float3
+                else if (type == 0x24) type = 0x42;     // D3DVSDT_FLOAT4 -> float4
+                else if (type == 0x21) type = 0x12;     // D3DVSDT_FLOAT1 -> float1
+                else if (type == 0x41) type = 0x44;     // D3DVSDT_UBYTE4 -> byte4
+                else if (type == 0x42) type = 0x21;     // D3DVSDT_SHORT2 -> short2
+                else if (type == 0x43) type = 0x41;     // D3DVSDT_SHORT4 -> short4
+                { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 32) LOGR(\"gpu: decl reg %u type %02X -> %02X off %u\", reg, (t >> 16) & 0xFF, type, offset); }
+                if (type != 0x02) vs.inputs[reg] = {stream, offset, type};  // 0x02 D3DVSDT_NONE
+                offset += type == 0x02 ? 0 : TypeSize(type);" _vfc_src "${_vfc_src}")
+    file(WRITE ${SDK}/runtime/gpu/texture.cpp "${_vfc_src}")
+    message(STATUS "GALLEON-FILE-FIXES-FVF: patched SDK texture.cpp ParseDeclaration type conversion")
+endif()
+
+# GALLEON-DEBUG-LAYOUT: dump the vertex layout (register, stream, offset, type) in CollectRegs
+# to diagnose the white-figure defect (texcoord read from wrong offset)
+file(READ ${SDK}/runtime/gpu/vertex.cpp _vdbg_src)
+if(NOT _vdbg_src MATCHES "GALLEON-DEBUG-LAYOUT")
+    string(REPLACE
+"        const auto& st = s.streams[size_t(in.stream)];
+        if (!st.vb) continue;
+        regs[nregs++] = r;
+        out.regs |= uint16_t(1u << r);"
+"        const auto& st = s.streams[size_t(in.stream)];
+        if (!st.vb) continue;
+        { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 32) LOGR(\"gpu: layout v%d str %d off %u type %02X\", r, in.stream, in.offset, in.type); }
+        regs[nregs++] = r;
+        out.regs |= uint16_t(1u << r);" _vdbg_src "${_vdbg_src}")
+    file(WRITE ${SDK}/runtime/gpu/vertex.cpp "${_vdbg_src}")
+    message(STATUS "GALLEON-DEBUG-LAYOUT: patched SDK vertex.cpp CollectRegs debug log")
+endif()
+
+# GALLEON-LOG-TO-SD: mirror every log line to /sdcard/Download/galleon_gpu.log so the player can read it
+# with any file-manager app — no adb, no root, no PC. The default log goes to the app's private external
+# storage (ExeDir/logs), which file managers can't browse on modern Android. This opens a second file in the
+# public Download folder and writes the same line to it on every Write.
+file(READ ${SDK}/runtime/core/log.cpp _lgs_src)
+if(NOT _lgs_src MATCHES "GALLEON-LOG-TO-SD")
+    string(REPLACE
+"static std::mutex g_mutex;
+static FILE* g_file = nullptr;
+static std::string g_path;"
+"static std::mutex g_mutex;
+static FILE* g_file = nullptr;
+static FILE* g_sd = nullptr;  // GALLEON-LOG-TO-SD: mirror to /sdcard/Download
+static std::string g_path;" _lgs_src "${_lgs_src}")
+    string(REPLACE
+"    std::fwrite(line, 1, size_t(n), stderr);
+}
+
+void Flush() {"
+"    std::fwrite(line, 1, size_t(n), stderr);
+    if (g_sd) { std::fwrite(line, 1, size_t(n), g_sd); std::fflush(g_sd); }  // GALLEON-LOG-TO-SD
+}
+
+void Flush() {" _lgs_src "${_lgs_src}")
+    string(REPLACE
+"void Init(const std::string& dir, const std::string& prefix, bool append) {
+    std::lock_guard<std::mutex> lock(g_mutex);"
+"void Init(const std::string& dir, const std::string& prefix, bool append) {
+    // GALLEON-LOG-TO-SD: open the public mirror file
+    if (!g_sd) g_sd = std::fopen(\"/sdcard/Download/galleon_gpu.log\", \"w\");
+    std::lock_guard<std::mutex> lock(g_mutex);" _lgs_src "${_lgs_src}")
+    file(WRITE ${SDK}/runtime/core/log.cpp "${_lgs_src}")
+    message(STATUS "GALLEON-LOG-TO-SD: patched SDK log.cpp to mirror to /sdcard/Download/galleon_gpu.log")
 endif()
 
 # GALLEON-WRITE-FLUSH: a profile file comes back 20 bytes short. The game writes Prefs.prf as 1335 data bytes at 0
@@ -471,6 +557,41 @@ if(NOT _log_src MATCHES "GALLEON-LOG-FIXES")
     message(FATAL_ERROR "log.cpp could not be patched (unexpected SDK version)")
 endif()
 file(WRITE ${_log} "${_log_src}")
+endif()
+
+# GALLEON-DISPATCH-FIX: SIGILL crash fix + diagnostics
+# v1.0.254 crash: SIGILL at insn 0x00000000 in libmain.so during game data loading.
+# Root cause: x86_resume calls dispatch::Find(r.target)(ctx, base) WITHOUT a null
+# check. When guest address 0x17F710 is in X86Continuations but has no mapping in
+# X86FuncMappings (no implementation in generated code, [functions] empty), Find
+# returns nullptr, and nullptr(ctx, base) jumps to a zeroed address -> SIGILL.
+# This happens on the galleon.bin/AnimProject.cfa load path after the file-permission grant.
+# Fix: (1) null-check in x86_resume -> x86_trap with clear message;
+#       (2) log indirect call targets in x86_icall for diagnostics.
+# NOTE: both this file and the fetched SDK source use the same line endings on
+# Windows (git core.autocrlf), so the [[ ]] patterns match the source directly.
+set(_disp ${SDK}/runtime/cpu/dispatch.cpp)
+file(READ ${_disp} _disp_src)
+if(NOT _disp_src MATCHES "GALLEON-DISPATCH-FIX")
+# Fix 1: null-check in x86_resume
+string(REPLACE [[void x86_resume(X86Context& ctx, uint8_t* base, const X86Resume& r) {
+    ctx.esp = r.esp;
+    dispatch::Find(r.target)(ctx, base);
+}]] [[void x86_resume(X86Context& ctx, uint8_t* base, const X86Resume& r) {
+    ctx.esp = r.esp;
+    if (X86Func* f = dispatch::Find(r.target)) { f(ctx, base); return; }
+    LOGE("x86_resume: continuation 0x%08X has no recompiled function (ret=%08X)", r.target, kernel::R32(ctx.esp));  // GALLEON-DISPATCH-FIX
+    x86_trap(ctx, kernel::R32(ctx.esp), "resume to unknown code");
+}]] _disp_src "${_disp_src}")
+# Fix 2: log indirect call targets in x86_icall
+string(REPLACE [[    ctx.last_icall = target;
+    if (target >= g_lo && target < g_hi && g_continuation[target - g_lo]) throw X86Resume{target, ctx.esp};]] [[    ctx.last_icall = target;
+    { static std::atomic<int> _d{0}; if (_d.fetch_add(1, std::memory_order_relaxed) < 500) LOGR("icall: target=%08X", target); }  // GALLEON-DISPATCH-FIX
+    if (target >= g_lo && target < g_hi && g_continuation[target - g_lo]) throw X86Resume{target, ctx.esp};]] _disp_src "${_disp_src}")
+    if(NOT _disp_src MATCHES "GALLEON-DISPATCH-FIX")
+        message(WARNING "GALLEON-DISPATCH-FIX: dispatch.cpp patch did not apply; the game.toml [functions] fix is the primary SIGILL fix")
+    endif()
+    file(WRITE ${_disp} "${_disp_src}")
 endif()
 
 # v1.0.10: recompiled-code fix (GALLEON-RECOMP-FIXES): sub_001B5870 keeps its out-pointer in ebp across the
@@ -694,6 +815,32 @@ endforeach()
 if(NOT _hf_found)
     message(FATAL_ERROR "sub_001C3EA8 (HeapFree) is not in the recompiled code: was it recompiled from a different default.xbe?")
 endif()
+
+# GALLEON-FOCUS-GUARD removed: it skipped sub_0007C4B0 when the GUI object had no current page. With the first and
+# last 64 KB of the guest space readable (GALLEON-LOWMEM in native/main.cpp) the original code runs as on the console,
+# and the skip only left the screen state half updated. A tree that already carries the guard is restored here.
+file(GLOB _fgu_files "${REPO}/generated/game/x86_recomp.*.cpp")
+foreach(_fgu ${_fgu_files})
+    file(READ ${_fgu} _fgu_src)
+    if(_fgu_src MATCHES "GALLEON-FOCUS-GUARD")
+        string(REPLACE [=[X86_FUNC(__imp__sub_0007C4B0) {
+	// [GALLEON-FOCUS-GUARD] sub_0007C4B0(obj, int, float): [esp]=ret, [esp+4]=obj
+	{
+		uint32_t galleon_obj = X86_MEM32((uint32_t)(ctx.esp + 4u));
+		if (galleon_obj >= 0x10000u && galleon_obj < 0xFFFFF000u && X86_MEM32((uint32_t)(galleon_obj + 0x48u)) == 0u) {
+			static unsigned galleon_fg_n = 0;
+			if (galleon_fg_n++ < 16) LOGR("gui: sub_0007C4B0 skipped, object %08X has no current page (caller %08X)", galleon_obj, X86_MEM32(ctx.esp));
+			ctx.eax = 0u;
+			ctx.esp += 16u;  // ret 0xC
+			return;
+		}
+	}]=] [=[X86_FUNC(__imp__sub_0007C4B0) {]=] _fgu_src "${_fgu_src}")
+        if(_fgu_src MATCHES "GALLEON-FOCUS-GUARD")
+            message(FATAL_ERROR "could not remove the focus guard from ${_fgu}; delete generated/ and rebuild")
+        endif()
+        file(WRITE ${_fgu} "${_fgu_src}")
+    endif()
+endforeach()
 
 # v1.0.109: save-select — write selected slot to marker before relaunch
 # sub_00067B70 calls sub_00068F00(1) which relaunches; carry the chosen slot (ebx) into [0x223688]
