@@ -10,12 +10,14 @@
 #include <sys/system_properties.h>
 #include <signal.h>
 #include <exception>
+#include <sys/mman.h>
 #include <sys/ucontext.h>
 #include <unwind.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 
 #include <algorithm>
@@ -121,6 +123,31 @@ static const char* SignalName(int sig) {
         case SIGILL: return "SIGILL";
         case SIGABRT: return "SIGABRT";
         default: return "?";
+    }
+}
+
+// GALLEON-LOWMEM: on the console every guest address is mapped (physical RAM from 0, the BIOS ROM at the top of the
+// 4 GB space), so the game reads through null or near-null pointers ([0+0x38], [0-0x18], seen in galleon-crash.log as
+// SIGSEGV at 0x100000038 and 0x1FFFFFFE8) and carries on with whatever it finds. Natively those reads are a SIGSEGV,
+// and every one of them has to be guarded by hand in the recompiled code. Back the first and the last 64 KB of the
+// guest space with zero pages instead, which is what the game sees there in practice.
+static void MapGuestZeroPages() {
+    uint8_t* base = static_cast<uint8_t*>(kernel::HostPtr(0));
+    const size_t n = 0x10000;
+    const uint64_t spans[2] = {0u, 0xFFFF0000ull};
+    for (uint64_t off : spans) {
+        uint8_t* p = base + off;
+        if (mprotect(p, n, PROT_READ | PROT_WRITE) == 0) {
+            LOGR("app: guest %08llX..%08llX readable (zero page)", (unsigned long long)off, (unsigned long long)(off + n - 1));
+            continue;
+        }
+        void* r = mmap(p, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);  // no MAP_FIXED: never clobber another mapping
+        if (r == static_cast<void*>(p)) {
+            LOGR("app: guest %08llX..%08llX mapped (zero page)", (unsigned long long)off, (unsigned long long)(off + n - 1));
+        } else {
+            if (r != MAP_FAILED) munmap(r, n);
+            LOGR("app: guest %08llX..%08llX could not be mapped (errno %d)", (unsigned long long)off, (unsigned long long)(off + n - 1), errno);
+        }
     }
 }
 
@@ -533,10 +560,10 @@ bool GalleonRelaunchHook(const char* exe) {
         if (FILE* lf = fopen(lb.c_str(), "r+b")) {
             uint32_t v = 0;
             if (fseek(lf, 0x400, SEEK_SET) == 0 && fread(&v, 4, 1, lf) == 1 && v == 0xFFFFFFFFu) {
-                uint32_t zero = 1;
+                uint32_t zero = 0;
                 fseek(lf, 0x400, SEEK_SET);
                 fwrite(&zero, 4, 1, lf);
-                LOGR("app: relaunch: patched launch.bin data0 FFFFFFFF -> 1");
+                LOGR("app: relaunch: patched launch.bin data0 FFFFFFFF -> 0");
             }
             fclose(lf);
         }
@@ -584,8 +611,6 @@ bool GalleonRelaunchHook(const char* exe) {
 }
 }  // namespace kernel
 
-bool g_galleon_relaunch_from_save = false;
-
 int main(int, char**) {
     LogToLogcat();
     InstallCrashHandler();
@@ -599,20 +624,8 @@ int main(int, char**) {
     }
     logx::Init((app::ExeDir() / "logs").string(), app::kGame.log,
                std::filesystem::exists(app::ExeDir() / "hdd" / "launch.bin"));  // v1.0.18: a relaunch appends
-    extern bool g_galleon_relaunch_from_save;
-    g_galleon_relaunch_from_save = false;
-    if (std::filesystem::exists(app::ExeDir() / "hdd" / "launch.bin")) {
+    if (std::filesystem::exists(app::ExeDir() / "hdd" / "launch.bin"))
         LOGR("app: relaunched — this log continues the previous run");
-        if (FILE* lf = fopen((app::ExeDir() / "hdd" / "launch.bin").c_str(), "rb")) {
-            uint32_t v = 0xFFFFFFFFu;
-            if (fseek(lf, 0x400, SEEK_SET) == 0 && fread(&v, 4, 1, lf) == 1 && v == 0u) {
-                g_galleon_relaunch_from_save = true;
-                LOGR("app: relaunched from save-select (data0 == 0)");
-            }
-            fclose(lf);
-        }
-    }
-
     app::Load();
     if (app::kGame.init) app::kGame.init();
     app::LogSystem();
@@ -638,6 +651,7 @@ int main(int, char**) {
                                  "The game failed to start, see the log in the logs folder.", g_window);
         return 1;
     }
+    MapGuestZeroPages();  // GALLEON-LOWMEM
 
     // The Xbox dashboard provides the virtual drives T/U/V/W/S at game launch
     // (U: is where Galleon saves its profile: U:\<console id>\Prefs.pro).
