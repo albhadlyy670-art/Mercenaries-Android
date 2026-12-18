@@ -26,6 +26,7 @@ struct StartOptions {
     bool joinViaDirectory = false;
     float controlsOpacity = 0.45f, controlsSize = 1.0f;
     bool touchControls = true;
+    int fill = 0;              // picture: 0 original 4:3 with bars, 1 stretch to the screen, 2 zoom
 };
 
 enum ExitCode { kExitQuit = 0, kExitMainMenu = 1, kExitError = 2 };

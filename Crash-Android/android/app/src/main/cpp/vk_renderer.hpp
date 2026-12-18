@@ -26,6 +26,7 @@ struct DisplayParams {
     int displayX = 0, displayY = 0, hres = 320, vres = 240;   // the displayed area of VRAM
     int filter = 2;           // 0 nearest, 1 bilinear, 2 sharp bilinear
     float aspect = 4.0f / 3.0f;
+    int fill = 0;             // 0 fit (black bars), 1 stretch to the whole screen, 2 zoom (fills the screen, crops the overflow)
 };
 
 class Renderer : public cb2ui::CanvasSink {

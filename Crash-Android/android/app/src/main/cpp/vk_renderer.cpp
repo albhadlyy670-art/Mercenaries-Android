@@ -777,7 +777,13 @@ void Renderer::drawDisplay(const DisplayParams& d) {
     const float fw = float(swapExtent.width), fh = float(swapExtent.height);
     const float pa = d.aspect > 0.1f ? d.aspect : 4.0f / 3.0f;
     float vw = fw, vh = fw / pa;
-    if (vh > fh) { vh = fh; vw = fh * pa; }
+    if (d.fill == 1) {            // stretch: the picture is the whole screen
+        vw = fw; vh = fh;
+    } else if (d.fill == 2) {     // zoom: as large as needed to cover the screen, the overflow is cropped (the scissor is the screen)
+        if (vh < fh) { vh = fh; vw = fh * pa; }
+    } else if (vh > fh) {         // fit: black bars
+        vh = fh; vw = fh * pa;
+    }
     const float vx = (fw - vw) * 0.5f, vy = (fh - vh) * 0.5f;
     VkViewport vp{vx, vy, vw, vh, 0.0f, 1.0f};
     VkRect2D sc{{0, 0}, swapExtent};

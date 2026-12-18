@@ -479,6 +479,7 @@ int Game::run(std::string& message) {
             d.displayX = g.displayX; d.displayY = g.displayY; d.hres = g.hres; d.vres = g.vres;
             d.filter = settings.filter;
             d.aspect = hiPath ? wideAspect : 4.0f / 3.0f;
+            d.fill = opts.fill;
             renderer.drawDisplay(d);
             renderer.setOverlayMenu();
             menu.draw(now);

@@ -234,6 +234,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback, NativeBridge.ExitListen
             }
             addView(row)
             label("2x is a good start. 3x and 4x need a fast phone.", 12f, DIM)
+            label("Picture")
+            val fillRow = LinearLayout(context)
+            val fillNow = prefs.getInt("fill", 0)
+            for ((text, v) in listOf("Original 4:3" to 0, "Stretch (full screen)" to 1, "Zoom (crops top/bottom)" to 2)) {
+                val b = Button(context).apply {
+                    this.text = text; isAllCaps = false; setTextColor(Color.WHITE)
+                    setBackgroundColor(if (fillNow == v) ORANGE_DARK else BUTTON)
+                    setOnClickListener { prefs.edit().putInt("fill", v).apply(); showSettings() }
+                }
+                fillRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            addView(fillRow)
+            label("Stretch fills the whole screen but widens the picture. Zoom keeps the proportions and cuts off the top and bottom. Neither changes the game itself, so there are no graphics glitches (unlike the Widescreen option).", 12f, DIM)
             val touch = CheckBox(context).apply {
                 text = "On-screen controls"; setTextColor(FG); isChecked = prefs.getBoolean("touch", true)
                 setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("touch", on).apply() }
@@ -657,7 +670,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, NativeBridge.ExitListen
         // the native game keeps using the directory client's server list when the server is chosen automatically, so stop browsing only after starting
         val ok = NativeBridge.startGame(
             rootDir, prefs.getString("region", "") ?: "", prefs.getInt("scale", 2), online, prefs.getString("name", "") ?: "", room, password,
-            rendezvous, dirForBrowse, seeds, joinViaDirectory, prefs.getFloat("opacity", 0.45f), prefs.getFloat("size", 1.0f), prefs.getBoolean("touch", true))
+            rendezvous, dirForBrowse, seeds, joinViaDirectory, prefs.getFloat("opacity", 0.45f), prefs.getFloat("size", 1.0f), prefs.getBoolean("touch", true), prefs.getInt("fill", 0))
         if (!ok) { showMessage("Cannot start", "The game is already running."); return }
         stopBrowsing()
         val sv = SurfaceView(this)

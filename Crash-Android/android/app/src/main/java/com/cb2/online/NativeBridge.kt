@@ -25,7 +25,7 @@ object NativeBridge {
     @JvmStatic external fun startGame(
         root: String, region: String, scale: Int, online: Boolean, name: String, room: String, password: String,
         rendezvous: String, directory: String, seedsCsv: String, joinViaDirectory: Boolean,
-        controlsOpacity: Float, controlsSize: Float, touchControls: Boolean
+        controlsOpacity: Float, controlsSize: Float, touchControls: Boolean, fill: Int
     ): Boolean
     @JvmStatic external fun stopGame()
     @JvmStatic external fun isRunning(): Boolean

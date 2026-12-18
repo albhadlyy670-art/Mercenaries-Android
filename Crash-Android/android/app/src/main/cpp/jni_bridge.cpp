@@ -253,7 +253,7 @@ JNIEXPORT jstring JNICALL Java_com_cb2_online_NativeBridge_importDiscFd(JNIEnv* 
 
 JNIEXPORT jboolean JNICALL Java_com_cb2_online_NativeBridge_startGame(JNIEnv* env, jclass, jstring root, jstring region, jint scale, jboolean online, jstring name, jstring room,
                                                                       jstring password, jstring rendezvous, jstring directory, jstring seedsCsv, jboolean joinViaDirectory,
-                                                                      jfloat controlsOpacity, jfloat controlsSize, jboolean touchControls) {
+                                                                      jfloat controlsOpacity, jfloat controlsSize, jboolean touchControls, jint fill) {
     std::lock_guard<std::mutex> l(gGameMutex);
     if (gGame && gGame->running()) return JNI_FALSE;
     if (gGame) { gGame->join(); gGame.reset(); }
@@ -272,6 +272,7 @@ JNIEXPORT jboolean JNICALL Java_com_cb2_online_NativeBridge_startGame(JNIEnv* en
     o.controlsOpacity = controlsOpacity;
     o.controlsSize = controlsSize;
     o.touchControls = touchControls == JNI_TRUE;
+    o.fill = fill;
     if (o.online && o.rendezvous.empty() && !o.directory.empty()) {   // like the desktop lobby: no server chosen, take the first one the directory lists
         std::lock_guard<std::mutex> b(gBrowseMutex);
         if (gDirectory) { const auto servers = gDirectory->servers(); if (!servers.empty()) o.rendezvous = servers.front().text; }
