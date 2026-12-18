@@ -88,6 +88,10 @@ void LogToLogcat() {
 // used here; guest memory is not dereferenced (that may be what faulted), only register values and the unwind.
 static volatile sig_atomic_t g_crash_fd = -1;
 static volatile sig_atomic_t g_in_handler = 0;
+// GALLEON-LAZYRAM: guest RAM touched before it is committed. First faults are recorded here (the handler cannot log).
+static std::atomic<unsigned> g_lazy_n{0};
+static uint32_t g_lazy_addr[16];
+static unsigned g_lazy_dumped = 0;
 static std::atomic<uintptr_t> g_frames[32];
 static std::atomic<int> g_nframes{0};
 static char g_altstack[64 * 1024];
@@ -152,6 +156,20 @@ static void MapGuestZeroPages() {
 }
 
 static void CrashHandler(int sig, siginfo_t* info, void* context) {
+    // GALLEON-LAZYRAM: every page of the console's 64 MB of RAM is always backed. The game keeps pointers into memory
+    // it has already freed (a text layout run list at guest 0x017A0328 in galleon-crash.log) and reads them without
+    // harm there; natively the page is uncommitted and the read is a SIGSEGV. Back the page with zeros and retry.
+    if (sig == SIGSEGV && info && !g_in_handler) {
+        uintptr_t fa = reinterpret_cast<uintptr_t>(info->si_addr);
+        uintptr_t gb = reinterpret_cast<uintptr_t>(kernel::HostPtr(0));
+        if (fa >= gb && fa - gb < 0x04000000u) {
+            unsigned n = g_lazy_n.fetch_add(1, std::memory_order_relaxed);
+            if (n < 256 && mprotect(reinterpret_cast<void*>(fa & ~uintptr_t(0xFFF)), 0x1000, PROT_READ | PROT_WRITE) == 0) {
+                if (n < 16) g_lazy_addr[n] = static_cast<uint32_t>(fa - gb);
+                return;  // the faulting instruction runs again
+            }
+        }
+    }
     if (g_in_handler) _exit(128 + sig);  // a fault inside the handler: don't recurse
     g_in_handler = 1;
     // the decisive facts first, so a fault inside the unwind cannot swallow them
@@ -257,6 +275,8 @@ static void InstallCrashHandler() {
                 std::snprintf(b, sizeof(b), " %X:%s", t->id, t->suspend.load() > 0 ? "susp" : "run");
                 tl += b;
             }
+            for (unsigned tot = g_lazy_n.load(std::memory_order_relaxed); g_lazy_dumped < tot && g_lazy_dumped < 16; g_lazy_dumped++)
+                logx::Write(logx::Level::Report, "app: guest page %08X was not committed, backed with zeros on access", g_lazy_addr[g_lazy_dumped] & ~0xFFFu);
             logx::Write(logx::Level::Report, "alive %us rss=%luKB fg=%d%s", n, rss_kb,
                         g_foreground.load() ? 1 : 0, tl.c_str());
         }
