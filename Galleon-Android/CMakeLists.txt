@@ -842,6 +842,46 @@ foreach(_fgu ${_fgu_files})
     endif()
 endforeach()
 
+# GALLEON-TRACE (diagnostic, remove when the load-game problem is solved): after a saved game is read the screen stays
+# black and no level file is ever opened. To see where the load path stops, every recompiled function logs
+# "trace: <address>" on entry while tracing is on. Tracing starts when a .GDG file is read (load) or when Akbah.GCG is
+# opened (new game), restarts its counter each time and stops after 8000 entries.
+set(_ft ${SDK}/runtime/kernel/files.cpp)
+file(READ ${_ft} _ft_src)
+if(NOT _ft_src MATCHES "GALLEON-TRACE")
+string(REPLACE [[namespace fs = std::filesystem;]] [[namespace fs = std::filesystem;
+#include <atomic>
+extern std::atomic<int> g_galleon_trace;    // GALLEON-TRACE
+extern std::atomic<int> g_galleon_trace_n;]] _ft_src "${_ft_src}")
+string(REPLACE [[    LOGR("files: open %s disp %u root %08x => %s", name.c_str(), disposition, root, host.c_str());]] [[    {   // GALLEON-TRACE: a new game starts by opening Akbah.GCG
+        std::string lo_ = name;
+        for (auto& c_ : lo_) c_ = (char)std::tolower((unsigned char)c_);
+        if (lo_.find("akbah.gcg") != std::string::npos && !lo_.empty() && lo_[0] == 'd') { g_galleon_trace_n.store(0); g_galleon_trace.store(1); }
+    }
+    LOGR("files: open %s disp %u root %08x => %s", name.c_str(), disposition, root, host.c_str());]] _ft_src "${_ft_src}")
+string(REPLACE [[    if (write) LOGR("files: write %s %u bytes at %u => %08x", f->xbox.c_str(), n, (uint32_t)pos, n < len ? 0xC000007Fu : 0u);]] [[    if (!write && f->xbox.find(".GDG") != std::string::npos) { g_galleon_trace_n.store(0); g_galleon_trace.store(1); }  // GALLEON-TRACE: a saved game is being read
+    if (write) LOGR("files: write %s %u bytes at %u => %08x", f->xbox.c_str(), n, (uint32_t)pos, n < len ? 0xC000007Fu : 0u);]] _ft_src "${_ft_src}")
+if(NOT _ft_src MATCHES "g_galleon_trace_n.store")
+    message(FATAL_ERROR "the SDK's files.cpp could not be patched for GALLEON-TRACE (unexpected SDK version)")
+endif()
+file(WRITE ${_ft} "${_ft_src}")
+endif()
+
+file(GLOB _tr_files "${REPO}/generated/game/x86_recomp.*.cpp")
+foreach(_tr ${_tr_files})
+    file(READ ${_tr} _tr_src)
+    if(NOT _tr_src MATCHES "GALLEON_TRACE")
+        string(REGEX REPLACE "X86_FUNC\\(__imp__sub_([0-9A-Fa-f]+)\\) \\{" "X86_FUNC(__imp__sub_\\1) {\n\tGALLEON_TRACE(0x\\1);" _tr_src "${_tr_src}")
+        set(_tr_head [=[#include <atomic>
+#include "core/log.h"
+extern std::atomic<int> g_galleon_trace;
+extern std::atomic<int> g_galleon_trace_n;
+#define GALLEON_TRACE(a) do { if (g_galleon_trace.load(std::memory_order_relaxed)) { int n_ = g_galleon_trace_n.fetch_add(1, std::memory_order_relaxed); if (n_ < 8000) LOGR("trace: %08X", (unsigned)(a)); } } while (0)
+]=])
+        file(WRITE ${_tr} "${_tr_head}${_tr_src}")
+    endif()
+endforeach()
+
 # v1.0.109: save-select — write selected slot to marker before relaunch
 # sub_00067B70 calls sub_00068F00(1) which relaunches; carry the chosen slot (ebx) into [0x223688]
 set(_ss_files "")
