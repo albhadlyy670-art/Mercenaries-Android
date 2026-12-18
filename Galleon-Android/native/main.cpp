@@ -51,6 +51,11 @@ namespace app {
 std::filesystem::path ExeDir();
 }
 
+// GALLEON-TRACE: switches for the function-entry trace compiled into the recompiled code (see CMakeLists.txt).
+// Global scope on purpose: the generated code and the SDK's files.cpp refer to them from other translation units.
+std::atomic<int> g_galleon_trace{0};
+std::atomic<int> g_galleon_trace_n{0};
+
 namespace {
 
 SDL_Window* g_window = nullptr;
@@ -89,9 +94,6 @@ void LogToLogcat() {
 static volatile sig_atomic_t g_crash_fd = -1;
 static volatile sig_atomic_t g_in_handler = 0;
 // GALLEON-LAZYRAM: guest RAM touched before it is committed. First faults are recorded here (the handler cannot log).
-// GALLEON-TRACE: switches for the function-entry trace compiled into the recompiled code (see CMakeLists.txt)
-std::atomic<int> g_galleon_trace{0};
-std::atomic<int> g_galleon_trace_n{0};
 static std::atomic<unsigned> g_lazy_n{0};
 static uint32_t g_lazy_addr[16];
 static unsigned g_lazy_dumped = 0;
